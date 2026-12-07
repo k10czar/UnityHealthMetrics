@@ -1,0 +1,69 @@
+# 📊 Unity Health Metrics
+
+How your game runs on a player's machine: an in-game panel and a text report, in builds you choose. Every other build carries none of it.
+
+<a href="Documentation~/health-metrics-panel.png"><img src="Documentation~/health-metrics-panel.png" align="right" width="360" alt="The Health Metrics panel over a made-up game: FPS, frame time, memory, hitches, a graph of the last frames and the cost of each system"></a>
+
+## What it does
+
+- **Panel.** `F3` cycles hidden, see-through and solid; `F4` shows the parts of each probe. FPS, frame time, memory, hitches, the last 240 frames against the 60 and 30 FPS budgets, and each system's cost, heaviest first.
+- **Probes.** One per system, around its per-frame work. Every instance adds into the same probe, and a probe can be a part of another.
+- **Events.** One-off timings such as loads and saves.
+- **Report.** When the game closes, `health-metrics_<date>.txt` is written beside `Player.log`: the build, the machine, frame times, the hitches with their scene, GC and GPU time, every probe and every event. Ask a tester for that file.
+- **Costs nothing when off.** Without the `HEALTH_METRICS` define the calls are removed by the compiler, arguments included.
+
+<br clear="right">
+
+## Requirements
+
+- Unity 6 or newer.
+- No dependency. With the Input System package, `F3`/`F4` are read through it; without it, through the old input manager.
+- GPU times need Windows and **Frame Timing Stats** on in Player Settings.
+
+## Install
+
+Add it to your project's `Assets/`, for example as a git submodule:
+
+```
+git submodule add https://github.com/k10czar/UnityHealthMetrics.git Assets/Plugins/K10/HealthMetrics
+```
+
+Then add `HEALTH_METRICS` to the scripting defines of the build profile you want to measure.
+
+## Use
+
+```csharp
+static readonly HealthMetrics.Probe UPDATE = new( "Enemies.Update" );
+static readonly HealthMetrics.Probe PATHS = new( "Enemies.Pathfinding", UPDATE );   // a part of it
+
+void Update()
+{
+    UPDATE.Begin();
+    // ...
+    UPDATE.End();
+}
+```
+
+```csharp
+HealthMetrics.Event( "Level.Load" );
+// ...
+HealthMetrics.EventEnd( "Level.Load" );
+
+HealthMetrics.Record( "Save.Upload", milliseconds );            // something else timed it
+HealthMetrics.SetLabel( () => "1.4.2 internal" );               // what names the build
+```
+
+## Works with
+
+Neither is required. Each integration turns on only when both tools are in the project.
+
+- **[Unity Shipyard](https://github.com/k10czar/UnityShipyard)**: the panel and the report name the build with the code Shipyard stamped. In the Shipyard window, a build with `HEALTH_METRICS` is tagged and badged `metrics`, and uploading it asks first.
+- **[K10](https://github.com/k10czar/K10)**: with `HEALTH_METRICS` and `CODE_METRICS` both defined, K10's own measures (job completion, visibility checks, asset loads) show up as `K10.*` probes and events. `CODE_METRICS` also turns on K10's own logs and on-screen notifications.
+
+## Screenshot
+
+The picture above shows made-up systems and numbers. Nothing in it comes from a real project or computer. After changing the panel, take it again with **K10 → 📊 Health Metrics → 📸 README screenshot**. Unity ignores folders ending in `~`, so the picture is not imported into projects.
+
+## License
+
+[MIT](LICENSE)

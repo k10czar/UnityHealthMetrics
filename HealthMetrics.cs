@@ -1,0 +1,451 @@
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using System.Runtime.CompilerServices;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+[assembly: InternalsVisibleTo( "K10.HealthMetrics.Editor" )]
+
+/// <summary>
+/// Health metrics: how the game runs on a player's machine, compiled only with the HEALTH_METRICS define (add it to
+/// the build profile meant for measuring). Without it every call here vanishes, its arguments included: other
+/// builds carry no weight. Its own assembly (K10.HealthMetrics): it knows nothing of the game or of K10.
+/// - Event( key ) / EventEnd( key ): one-off timings (loads, saves). Keys are constants.
+/// - A Probe per system, a static readonly field of the class it measures: Begin() / End() around a per-frame method.
+///   Every instance adds into the same probe (six cars into "Car.FixedUpdate"). A probe can name a parent it is a part of.
+/// - Record( key, ms ): an event that something else timed.
+/// - SetLabel: what names the build in the panel and the report. By default the version, with the build code when
+///   Unity Shipyard stamped one (StreamingAssets/build_info.txt).
+/// F3 shows the panel (HealthMetricsPanel). At quit, the report (build, machine, frame times, hitches, probes, events)
+/// goes to health-metrics_*.txt beside Player.log.
+/// </summary>
+public static class HealthMetrics
+{
+    public const string DEFINE = "HEALTH_METRICS";
+
+    [Conditional( DEFINE )]
+    public static void Event( string key )
+    {
+#if HEALTH_METRICS
+        lock( events ) running[key] = Stopwatch.GetTimestamp();
+#endif
+    }
+
+    [Conditional( DEFINE )]
+    public static void EventEnd( string key )
+    {
+#if HEALTH_METRICS
+        long started;
+        lock( events ) if( !running.Remove( key, out started ) ) return;
+        var ms = ( Stopwatch.GetTimestamp() - started ) * 1000.0 / Stopwatch.Frequency;
+        Add( key, ms );
+        UnityEngine.Debug.Log( $"📊 <color={NAMES}>{key}</color> took <color={NUMBERS}>{ms:N1} ms</color>" );
+#endif
+    }
+
+    /// <summary>An event something else timed (another library's own measure): in the report with the others.</summary>
+    [Conditional( DEFINE )]
+    public static void Record( string key, double ms )
+    {
+#if HEALTH_METRICS
+        Add( key, ms );
+#endif
+    }
+
+    /// <summary>What names the build in the panel and the report, e.g. a version with its build code.</summary>
+    [Conditional( DEFINE )]
+    public static void SetLabel( System.Func<string> label )
+    {
+#if HEALTH_METRICS
+        labelSource = label;
+#endif
+    }
+
+    public sealed class Probe
+    {
+        public readonly string Name;
+        /// <summary>The probe this one measures a part of (shown under it with the panel's details on).</summary>
+        public readonly Probe Parent;
+
+        const double SMOOTHING = .05;
+        const float PEAK_WINDOW = 3;
+
+        long started;
+        int frame = -1;
+        double frameMs, totalMs, worstFrameMs;
+        int calls, frames, frameCalls;
+
+        // what the panel shows: the last frame it ran in, an average over about a second, the peak of the last seconds
+        internal double LastMs { get; private set; }
+        internal double SmoothMs { get; private set; }
+        internal double PeakMs { get; private set; }
+        internal int LastCalls { get; private set; }
+        internal int Frame => frame;
+        double windowPeak;
+        float windowEnd;
+
+        public Probe( string name, Probe parent = null )
+        {
+            Name = name;
+            Parent = parent;
+#if HEALTH_METRICS
+            lock( probes ) probes.Add( this );
+#endif
+        }
+
+        [Conditional( DEFINE )]
+        public void Begin() => started = Stopwatch.GetTimestamp();
+
+        [Conditional( DEFINE )]
+        public void End()
+        {
+            var ms = ( Stopwatch.GetTimestamp() - started ) * 1000.0 / Stopwatch.Frequency;
+            var now = Time.frameCount;
+            if( now != frame ) { CloseFrame(); frame = now; }
+            frameMs += ms;
+            totalMs += ms;
+            calls++;
+            frameCalls++;
+        }
+
+        void CloseFrame()
+        {
+            if( frame < 0 ) return;
+            frames++;
+            if( frameMs > worstFrameMs ) worstFrameMs = frameMs;
+            LastMs = frameMs;
+            LastCalls = frameCalls;
+            SmoothMs = SmoothMs <= 0 ? frameMs : SmoothMs + ( frameMs - SmoothMs ) * SMOOTHING;
+            if( frameMs > windowPeak ) windowPeak = frameMs;
+            var now = Time.realtimeSinceStartup;
+            if( now >= windowEnd || windowPeak > PeakMs )
+            {
+                PeakMs = windowPeak;
+                if( now >= windowEnd ) { windowPeak = 0; windowEnd = now + PEAK_WINDOW; }
+            }
+            frameMs = 0;
+            frameCalls = 0;
+        }
+
+        internal void Reset()
+        {
+            frame = -1;
+            frameMs = totalMs = worstFrameMs = windowPeak = 0;
+            calls = frames = frameCalls = 0;
+            LastMs = SmoothMs = PeakMs = 0;
+            LastCalls = 0;
+            windowEnd = 0;
+        }
+
+        internal void Append( StringBuilder sb, int sessionFrames )
+        {
+            CloseFrame();
+            frame = -1;
+            if( calls == 0 ) return;
+            var perFrame = totalMs / Mathf.Max( 1, sessionFrames );
+            var perActive = totalMs / Mathf.Max( 1, frames );
+            var name = Parent != null ? "  " + Name : Name;
+            sb.AppendLine( $"{perFrame,9:F3} {perActive,9:F3} {worstFrameMs,9:F3} {totalMs,11:F1} {calls,10} {frames,8}  {name}" );
+        }
+
+        internal double MsInFrame( int number ) => frame == number ? frameMs : 0;
+        internal double TotalMs => totalMs;
+    }
+
+#if HEALTH_METRICS
+    // console colors (the same as K10's Colors.Console, written out: this assembly does not know K10)
+    const string NAMES = "#FFD700";
+    const string NUMBERS = "#87CEFA";
+    const string SUCCESS = "#98FB98";
+    const string DANGER = "#DC143C";
+
+    static System.Func<string> labelSource;
+    static string stampedLabel;
+    internal static string Label => labelSource?.Invoke() ?? ( stampedLabel ??= StampedLabel() );
+
+    // Unity Shipyard writes the build code to this file: read when it is there, without knowing the tool
+    static string StampedLabel()
+    {
+        if( Application.isEditor ) return $"{Application.version} (editor)";
+        try
+        {
+            var stamp = Path.Combine( Application.streamingAssetsPath, "build_info.txt" );
+            if( File.Exists( stamp ) ) return $"{Application.version} ({File.ReadAllText( stamp ).Trim()})";
+        }
+        catch( System.Exception ) { }
+        return Application.version;
+    }
+
+    static void Add( string key, double ms )
+    {
+        lock( events )
+        {
+            events.TryGetValue( key, out var stats );
+            events[key] = ( stats.total + ms, stats.calls + 1, System.Math.Max( stats.worst, ms ) );
+        }
+    }
+
+    static readonly List<Probe> probes = new();
+    internal static List<Probe> Probes => probes;
+    static readonly Dictionary<string, long> running = new();
+    static readonly Dictionary<string, (double total, int calls, double worst)> events = new();
+
+    /// <summary>The last frames' durations (ms), oldest first from FrameCursor: the panel's graph.</summary>
+    internal const int HISTORY = 240;
+    internal static readonly float[] FrameHistory = new float[HISTORY];
+    internal static int FrameCursor;
+    internal static int Hitches => sessionHitches;
+    internal static double WorstMs => worstMs;
+    static int sessionHitches;
+    static readonly List<SlowFrame> hitches = new( MAX_HITCHES );
+    // Keep smaller, recurring spikes visible even in sessions with long loading frames.
+    const int SLOW_PER_SCENE = 8;
+    static readonly Dictionary<string, List<SlowFrame>> slowByScene = new();
+    static readonly SlowFrame[] awaitingGpu = new SlowFrame[32];
+    static readonly FrameTiming[] timings = new FrameTiming[8];
+    static bool gpuTiming;
+    static int sampledFrame = -1, fixedSteps;
+    static Scene sampledScene;
+    static string sceneName;
+    static long heapUsed, previousTick, frameTick;
+    static int collections;
+    static Unity.Profiling.ProfilerRecorder gcAlloc;
+
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+    // Mono's Stopwatch starts at process launch. FrameTiming uses the raw Windows performance counter.
+    [System.Runtime.InteropServices.DllImport( "kernel32.dll" )]
+    static extern bool QueryPerformanceCounter( out long value );
+#endif
+
+    sealed class SlowFrame
+    {
+        public int number, steps;
+        public string scene;
+        public float time, ms;
+        public long bytes, heapDelta, earliestTick, latestTick;
+        public int collections;
+        public double gpuMs;
+        readonly (Probe probe, double ms)[] top = new (Probe, double)[3];
+
+        public void Rank( Probe probe )
+        {
+            if( probe.Parent != null ) return;
+            var candidate = (probe, probe.MsInFrame( number ));
+            for( int i = 0; i < top.Length; i++ )
+                if( candidate.Item2 > top[i].ms ) (top[i], candidate) = (candidate, top[i]);
+        }
+
+        readonly (Probe probe, double ms)[] parts = new (Probe, double)[3];
+
+        public void RankPart( Probe probe )
+        {
+            if( probe.Parent == null ) return;
+            for( int i = 0; i < top.Length; i++ )
+            {
+                if( top[i].probe != probe.Parent ) continue;
+                double cost = probe.MsInFrame( number );
+                if( cost > parts[i].ms ) parts[i] = (probe, cost);
+                break;
+            }
+        }
+
+        public void Append( StringBuilder sb )
+        {
+            var gpu = gpuMs > 0 ? gpuMs.ToString( "F2" ) : "n/a";
+            string allocation = bytes >= 0 ? $"GCAlloc={bytes} B" : "GCAlloc=n/a";
+            sb.Append( $"  #{number} {time:F2}s  {scene}  {ms:F2} ms  fixed={steps}  {allocation}  heapDelta={heapDelta} B  gen0GC={collections}  GPU={gpu} ms" );
+            for( int i = 0; i < top.Length && top[i].probe != null; i++ )
+            {
+                sb.Append( $"  {top[i].probe.Name} {top[i].ms:F2} ms" );
+                if( parts[i].probe != null ) sb.Append( $" ({parts[i].probe.Name} {parts[i].ms:F2} ms)" );
+            }
+            sb.AppendLine();
+        }
+    }
+    const int MAX_HITCHES = 40;
+    const float HITCH_MS = 50;
+    static int sessionFrames, over16, over33;
+    static double sessionMs, worstMs;
+    static float startTime;
+
+    [RuntimeInitializeOnLoadMethod( RuntimeInitializeLoadType.SubsystemRegistration )]
+    static void ResetStatics()
+    {
+        lock( probes ) foreach( var probe in probes ) probe.Reset();
+        lock( events ) { running.Clear(); events.Clear(); }
+        if( gcAlloc.Valid ) gcAlloc.Dispose();
+        hitches.Clear();
+        slowByScene.Clear();
+        System.Array.Clear( awaitingGpu, 0, awaitingGpu.Length );
+        sampledFrame = -1;
+        fixedSteps = 0;
+        sceneName = null;
+        frameTick = previousTick = 0;
+        sessionFrames = over16 = over33 = sessionHitches = 0;
+        sessionMs = worstMs = 0;
+        stampedLabel = null;
+        System.Array.Clear( FrameHistory, 0, HISTORY );
+        FrameCursor = 0;
+    }
+
+    [RuntimeInitializeOnLoadMethod( RuntimeInitializeLoadType.BeforeSceneLoad )]
+    static void Install()
+    {
+        startTime = Time.realtimeSinceStartup;
+        var go = new GameObject( "📊 Health Metrics" );
+        Object.DontDestroyOnLoad( go );
+        go.AddComponent<HealthMetricsPanel>();
+        // Sample after Unity updates the clock and before any fixed steps or scripts for the new frame.
+        var loop = UnityEngine.LowLevel.PlayerLoop.GetCurrentPlayerLoop();
+        for( int i = 0; i < loop.subSystemList.Length; i++ )
+        {
+            ref var phase = ref loop.subSystemList[i];
+            if( phase.type != typeof( UnityEngine.PlayerLoop.EarlyUpdate ) ) continue;
+            var systems = new List<UnityEngine.LowLevel.PlayerLoopSystem>( phase.subSystemList );
+            systems.RemoveAll( system => system.type == typeof( HealthMetrics ) );
+            systems.Insert( 0, new UnityEngine.LowLevel.PlayerLoopSystem { type = typeof( HealthMetrics ), updateDelegate = SampleFrame } );
+            phase.subSystemList = systems.ToArray();
+            UnityEngine.LowLevel.PlayerLoop.SetPlayerLoop( loop );
+            break;
+        }
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+        gpuTiming = FrameTimingManager.IsFeatureEnabled() && FrameTimingManager.GetCpuTimerFrequency() > 0;
+#endif
+        gcAlloc = Unity.Profiling.ProfilerRecorder.StartNew( Unity.Profiling.ProfilerCategory.Memory, "GC Allocated In Frame" );
+        Application.quitting -= WriteReport;
+        Application.quitting += WriteReport;
+        UnityEngine.Debug.Log( $"📊 <color={NAMES}>Health metrics</color> <color={SUCCESS}>on</color>: <color={NUMBERS}>F3</color> panel, <color={NUMBERS}>F4</color> details" );
+    }
+
+    internal static void CountFixedStep() => fixedSteps++;
+
+    static void SampleFrame()
+    {
+        int now = Time.frameCount;
+        if( now == sampledFrame ) return;
+        long tick = 0;
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+        if( gpuTiming ) QueryPerformanceCounter( out tick );
+#endif
+        long bytes = gcAlloc.Valid && gcAlloc.Count > 0 ? gcAlloc.LastValue : -1;
+        long heap = UnityEngine.Profiling.Profiler.GetMonoUsedSizeLong();
+        int gc = System.GC.CollectionCount( 0 );
+        if( sampledFrame == now - 1 && now >= 3 ) RecordFrame( bytes, heap - heapUsed, gc - collections );
+        fixedSteps = 0;
+        sampledFrame = now;
+        previousTick = frameTick;
+        frameTick = tick;
+        var scene = SceneManager.GetActiveScene();
+        if( sceneName == null || scene != sampledScene )
+        {
+            sampledScene = scene;
+            sceneName = scene.name ?? "(no active scene)";
+        }
+        if( gpuTiming ) ReadGpuTimings();
+        heapUsed = heap;
+        collections = gc;
+    }
+
+    static void ReadGpuTimings()
+    {
+        FrameTimingManager.CaptureFrameTimings();
+        uint count = FrameTimingManager.GetLatestTimings( (uint)timings.Length, timings );
+        for( int i = 0; i < count; i++ )
+        {
+            var timing = timings[i];
+            if( timing.gpuFrameTime <= 0 ) continue;
+            long start = (long)timing.frameStartTimestamp;
+            foreach( var frame in awaitingGpu )
+                if( frame != null && start > frame.earliestTick && start <= frame.latestTick )
+                    frame.gpuMs = timing.gpuFrameTime;
+        }
+    }
+
+    static void RecordFrame( long bytes, long heapDelta, int collections )
+    {
+        var ms = Time.unscaledDeltaTime * 1000f;
+        FrameHistory[FrameCursor] = ms;
+        FrameCursor = ( FrameCursor + 1 ) % HISTORY;
+        sessionFrames++;
+        sessionMs += ms;
+        if( ms > worstMs ) worstMs = ms;
+        if( ms > 1000f / 60 ) over16++;
+        if( ms > 1000f / 30 ) over33++;
+        if( ms > HITCH_MS ) sessionHitches++;
+        bool keepHitch = ms > HITCH_MS && hitches.Count < MAX_HITCHES;
+        if( !slowByScene.TryGetValue( sceneName, out var slow ) )
+            slowByScene.Add( sceneName, slow = new List<SlowFrame>( SLOW_PER_SCENE ) );
+        bool keepSlow = slow.Count < SLOW_PER_SCENE || ms > slow[slow.Count - 1].ms;
+        if( !keepHitch && !keepSlow ) return;
+        var frame = new SlowFrame { number = sampledFrame, time = Time.realtimeSinceStartup - startTime,
+            scene = sceneName, ms = ms, steps = fixedSteps, bytes = bytes, heapDelta = heapDelta, collections = collections, earliestTick = previousTick, latestTick = frameTick };
+        lock( probes )
+        {
+            foreach( var probe in probes ) frame.Rank( probe );
+            foreach( var probe in probes ) frame.RankPart( probe );
+        }
+        if( gpuTiming ) awaitingGpu[sampledFrame % awaitingGpu.Length] = frame;
+        if( keepHitch ) hitches.Add( frame );
+        if( keepSlow )
+        {
+            if( slow.Count == SLOW_PER_SCENE ) slow.RemoveAt( slow.Count - 1 );
+            int index = 0;
+            while( index < slow.Count && slow[index].ms >= ms ) index++;
+            slow.Insert( index, frame );
+        }
+    }
+
+    static void WriteReport()
+    {
+        try
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine( $"{Application.productName} health metrics {Label}" );
+            sb.AppendLine( $"Written {System.DateTime.Now:yyyy-MM-dd HH:mm:ss}, session {Time.realtimeSinceStartup - startTime:N0}s" );
+            sb.AppendLine( $"Machine: {SystemInfo.processorType} ({SystemInfo.processorCount} threads), {SystemInfo.systemMemorySize} MB, {SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsMemorySize} MB, {SystemInfo.graphicsDeviceType}), {SystemInfo.operatingSystem}" );
+            sb.AppendLine( $"Screen: {Screen.width}x{Screen.height} @ {Screen.currentResolution.refreshRateRatio.value:N0} Hz, vSync {QualitySettings.vSyncCount}, quality {QualitySettings.names[QualitySettings.GetQualityLevel()]}" );
+            sb.AppendLine();
+            sb.AppendLine( $"Frame timing capture: {( gpuTiming ? "enabled" : "unavailable" )}, target FPS at quit: {Application.targetFrameRate}" );
+            sb.AppendLine( "== Frames" );
+            var avg = sessionMs / Mathf.Max( 1, sessionFrames );
+            sb.AppendLine( $"{sessionFrames} frames, average {avg:F2} ms ({1000 / Mathf.Max( .001f, (float)avg ):N0} fps), worst {worstMs:F1} ms" );
+            sb.AppendLine( $"Over 16.7 ms: {over16} ({100f * over16 / Mathf.Max( 1, sessionFrames ):F1}%), over 33.3 ms: {over33} ({100f * over33 / Mathf.Max( 1, sessionFrames ):F1}%)" );
+            sb.AppendLine( $"Hitches over {HITCH_MS} ms: {sessionHitches} (the first {MAX_HITCHES} listed)" );
+            foreach( var frame in hitches ) frame.Append( sb );
+            sb.AppendLine( $"Slowest {SLOW_PER_SCENE} frames per scene (top CPU probes, allocation counter when available, net managed heap change, gen-0 collections and matched GPU time)" );
+            foreach( var sceneFrames in slowByScene.Values )
+                foreach( var frame in sceneFrames ) frame.Append( sb );
+            sb.AppendLine();
+            sb.AppendLine( "== Probes (ms)" );
+            sb.AppendLine( " perFrame perActive  worstFrm       total      calls   frames  probe" );
+            lock( probes )
+            {
+                probes.Sort( ( a, b ) => b.TotalMs.CompareTo( a.TotalMs ) );
+                foreach( var probe in probes ) probe.Append( sb, sessionFrames );
+            }
+            sb.AppendLine();
+            sb.AppendLine( "== Events (ms)" );
+            sb.AppendLine( "    total    calls  average    worst  event" );
+            lock( events )
+            {
+                var sorted = new List<KeyValuePair<string, (double total, int calls, double worst)>>( events );
+                sorted.Sort( ( a, b ) => b.Value.total.CompareTo( a.Value.total ) );
+                foreach( var (key, stats) in sorted )
+                    sb.AppendLine( $"{stats.total,9:F1} {stats.calls,8} {stats.total / stats.calls,8:F1} {stats.worst,8:F1}  {key}" );
+            }
+
+            var folder = Path.GetDirectoryName( Application.consoleLogPath );
+            if( string.IsNullOrEmpty( folder ) ) folder = Application.persistentDataPath;
+            var path = Path.Combine( folder, $"health-metrics_{System.DateTime.Now:yyMMdd-HHmmss}.txt" );
+            File.WriteAllText( path, sb.ToString() );
+            UnityEngine.Debug.Log( $"📊 <color={NAMES}>Health metrics</color> report written: <color={NAMES}>{path}</color>" );
+        }
+        catch( System.Exception e )
+        {
+            UnityEngine.Debug.LogWarning( $"📊 <color={NAMES}>Health metrics</color> report <color={DANGER}>failed</color>: {e.Message}" );
+        }
+    }
+#endif
+}
