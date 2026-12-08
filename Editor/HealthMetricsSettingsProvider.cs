@@ -1,6 +1,10 @@
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using UnityEditor;
+using UnityEditor.Build;
+using UnityEditor.Build.Profile;
+using UnityEditor.Compilation;
 using UnityEngine;
 using Mode = HealthMetricsPanelView.Mode;
 
@@ -10,6 +14,8 @@ using Mode = HealthMetricsPanelView.Mode;
 /// The preview sits on the left and the fields on the right, half and half until the preview reaches its full size
 /// (the panel as on a 1080p screen, times the scale); the fields take what is left. A narrow page stacks them, the
 /// preview on top and shrunk to the page's width.
+/// On top, whether the panel runs: the active build profile (or, without one, the platform's Player Settings) defines
+/// HEALTH_METRICS or not, with a button to add or remove it there.
 /// </summary>
 static class HealthMetricsSettingsProvider
 {
@@ -46,6 +52,8 @@ static class HealthMetricsSettingsProvider
         }
         if( Event.current.type == EventType.Layout ) width = measuredWidth;
 
+        Status();
+
         var s = HealthMetricsSettings.Current;
         var previewMax = PREVIEW_WIDTH * s.scale;
         var side = Mathf.Min( previewMax, ( width - GAP ) / 2 );
@@ -67,6 +75,78 @@ static class HealthMetricsSettingsProvider
         Fields( s, width - GAP - side );
         EditorGUILayout.EndVertical();
         EditorGUILayout.EndHorizontal();
+    }
+
+    // the active build profile, or none: then the platform's Player Settings hold the defines
+    static BuildProfile ActiveProfile => BuildProfile.GetActiveBuildProfile();
+    static NamedBuildTarget ActiveTarget => NamedBuildTarget.FromBuildTargetGroup( BuildPipeline.GetBuildTargetGroup( EditorUserBuildSettings.activeBuildTarget ) );
+
+    static bool Defines( string[] defines ) => defines != null && defines.Contains( HealthMetrics.DEFINE );
+    static bool PlayerSettingsDefine => Defines( PlayerSettings.GetScriptingDefineSymbols( ActiveTarget ).Split( ';' ) );
+
+    const bool COMPILED =
+#if HEALTH_METRICS
+        true;
+#else
+        false;
+#endif
+
+    // a profile's defines add to the Player Settings' ones
+    static void Status()
+    {
+        var profile = ActiveProfile;
+        var where = profile != null ? $"{profile.name} (the active build profile)" : $"the {ActiveTarget.TargetName} Player Settings (no build profile is active)";
+        var inProfile = profile != null && Defines( profile.scriptingDefines );
+        var inPlayerSettings = PlayerSettingsDefine;
+        var on = inProfile || inPlayerSettings;
+
+        EditorGUILayout.Space( 4 );
+        if( on && COMPILED )
+            EditorGUILayout.HelpBox( $"✅ Running: {where} defines {HealthMetrics.DEFINE}" + ( inProfile || profile == null ? "" : " (in the Player Settings)" ) + ". The panel and the report are in play mode and in this profile's builds.", MessageType.Info );
+        else if( on )
+            EditorGUILayout.HelpBox( $"⏳ {where} defines {HealthMetrics.DEFINE}: it runs once the scripts recompile.", MessageType.Info );
+        else
+        {
+            var measured = OtherProfilesThatMeasure();
+            EditorGUILayout.HelpBox( $"⚠️ Not running: {where} does not define {HealthMetrics.DEFINE}, so the panel and the report are left out of play mode and of its builds, at no cost." +
+                ( measured.Length > 0 ? $" Profiles that measure: {string.Join( ", ", measured )}." : "" ), MessageType.Warning );
+        }
+
+        EditorGUILayout.BeginHorizontal();
+        GUILayout.FlexibleSpace();
+        var name = profile != null ? profile.name : $"{ActiveTarget.TargetName} Player Settings";
+        // only where it is: a define in the Player Settings is removed there, not in the profile
+        if( !on && GUILayout.Button( $"Add {HealthMetrics.DEFINE} to {name}", GUILayout.MinWidth( 0 ) ) ) SetDefine( profile, true );
+        if( inProfile && GUILayout.Button( $"Remove it from {name}", GUILayout.MinWidth( 0 ) ) ) SetDefine( profile, false );
+        if( inPlayerSettings && profile == null && GUILayout.Button( $"Remove it from {name}", GUILayout.MinWidth( 0 ) ) ) SetDefine( null, false );
+        EditorGUILayout.EndHorizontal();
+    }
+
+    static string[] OtherProfilesThatMeasure() => AssetDatabase.FindAssets( "t:BuildProfile" )
+        .Select( guid => AssetDatabase.LoadAssetAtPath<BuildProfile>( AssetDatabase.GUIDToAssetPath( guid ) ) )
+        .Where( p => p != null && Defines( p.scriptingDefines ) )
+        .Select( p => p.name )
+        .ToArray();
+
+    static void SetDefine( BuildProfile profile, bool on )
+    {
+        if( profile != null )
+        {
+            var defines = ( profile.scriptingDefines ?? new string[0] ).Where( d => d != HealthMetrics.DEFINE ).ToList();
+            if( on ) defines.Add( HealthMetrics.DEFINE );
+            profile.scriptingDefines = defines.ToArray();
+            EditorUtility.SetDirty( profile );
+            AssetDatabase.SaveAssetIfDirty( profile );
+        }
+        else
+        {
+            var target = ActiveTarget;
+            var defines = PlayerSettings.GetScriptingDefineSymbols( target ).Split( ';' ).Where( d => d.Length > 0 && d != HealthMetrics.DEFINE ).ToList();
+            if( on ) defines.Add( HealthMetrics.DEFINE );
+            PlayerSettings.SetScriptingDefineSymbols( target, string.Join( ";", defines ) );
+        }
+        CompilationPipeline.RequestScriptCompilation();
+        GUIUtility.ExitGUI();
     }
 
     static void Fields( HealthMetricsSettings s, float columnWidth )

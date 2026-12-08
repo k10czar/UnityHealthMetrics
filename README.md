@@ -36,7 +36,7 @@ Or add it to your project's `Assets/`, for example as a git submodule (use one o
 git submodule add https://github.com/k10czar/UnityHealthMetrics.git Assets/Plugins/K10/HealthMetrics
 ```
 
-Then add `HEALTH_METRICS` to the scripting defines of the build profile you want to measure.
+Then add `HEALTH_METRICS` to the scripting defines of the build profile you want to measure. The settings page (below) says whether the active profile has it, and adds or removes it with one button.
 
 ## Use
 
