@@ -22,7 +22,13 @@ How your game runs on a player's machine: an in-game panel and a text report, in
 
 ## Install
 
-Add it to your project's `Assets/`, for example as a git submodule:
+In Unity, **Window → Package Manager → + → Install package from git URL**:
+
+```
+https://github.com/k10czar/UnityHealthMetrics.git#v1.0.1
+```
+
+Or add it to your project's `Assets/`, for example as a git submodule (use one of the two, not both):
 
 ```
 git submodule add https://github.com/k10czar/UnityHealthMetrics.git Assets/Plugins/K10/HealthMetrics

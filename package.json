@@ -1,0 +1,17 @@
+{
+  "name": "com.k10czar.healthmetrics",
+  "version": "1.0.1",
+  "displayName": "Unity Health Metrics",
+  "description": "An in-game panel and a text report of how your game runs on a player's machine.",
+  "unity": "6000.0",
+  "license": "MIT",
+  "author": {
+    "name": "k10czar",
+    "url": "https://github.com/k10czar"
+  },
+  "dependencies": {
+    "com.unity.modules.imageconversion": "1.0.0",
+    "com.unity.modules.imgui": "1.0.0",
+    "com.unity.modules.jsonserialize": "1.0.0"
+  }
+}
