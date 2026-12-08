@@ -1,6 +1,6 @@
 {
   "name": "com.k10czar.healthmetrics",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "displayName": "Unity Health Metrics",
   "description": "An in-game panel and a text report of how your game runs on a player's machine.",
   "unity": "6000.0",
