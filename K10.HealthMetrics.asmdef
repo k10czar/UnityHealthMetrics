@@ -16,6 +16,11 @@
             "name": "com.unity.inputsystem",
             "expression": "",
             "define": "HEALTH_METRICS_INPUT_SYSTEM"
+        },
+        {
+            "name": "com.unity.modules.unitywebrequest",
+            "expression": "",
+            "define": "HEALTH_METRICS_WEB_REQUEST"
         }
     ],
     "noEngineReferences": false

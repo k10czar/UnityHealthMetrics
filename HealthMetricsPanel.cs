@@ -8,8 +8,8 @@ using UnityEngine.InputSystem;
 using Mode = HealthMetricsPanelView.Mode;
 
 /// <summary>
-/// Health metrics' on-screen panel (HealthMetrics installs it). F3 cycles hidden, see-through (to keep playing with the
-/// game visible behind it) and solid; F4 adds the probes' parts. The probes show heaviest first.
+/// Health metrics' on-screen panel (HealthMetrics installs it). The panel key (F3) cycles hidden, see-through (to keep playing with the
+/// game visible behind it) and solid; the details key (F4) adds the probes' parts. The probes show heaviest first.
 /// It samples every frame for the report even while hidden. HealthMetricsPanelView draws it.
 /// </summary>
 public class HealthMetricsPanel : MonoBehaviour
@@ -31,8 +31,9 @@ public class HealthMetricsPanel : MonoBehaviour
 
     void Update()
     {
-        if( Pressed( 3 ) ) mode = (Mode)( ( (int)mode + 1 ) % 3 );
-        if( Pressed( 4 ) ) details = !details;
+        var settings = HealthMetricsSettings.Current;
+        if( Pressed( settings.panelKey ) ) mode = (Mode)( ( (int)mode + 1 ) % 3 );
+        if( Pressed( settings.detailsKey ) ) details = !details;
         if( !visible ) return;
 
         // the numbers on top change twice a second, readable rather than flickering
@@ -67,21 +68,34 @@ public class HealthMetricsPanel : MonoBehaviour
         foreach( var probe in rows )
             data.rows.Add( new HealthMetricsSnapshot.Row { name = probe.Name, part = probe.Parent != null, idle = frame - probe.Frame > IDLE_FRAMES,
                 ms = probe.SmoothMs, peak = probe.PeakMs, calls = probe.LastCalls } );
-        view.Draw( data, mode, details, Screen.height );
+        var settings = HealthMetricsSettings.Current;
+        view.Draw( data, settings, mode, details, Mathf.Clamp( Screen.height / 1080f, .7f, 2f ) * settings.scale );
     }
 
-    // F3 or F4, from the Input System when the project has it, else the old input manager
-    static bool Pressed( int f )
+    // from the Input System when the project has it, else the old input manager
+    static bool Pressed( KeyCode code )
     {
 #if HEALTH_METRICS_INPUT_SYSTEM
         var keyboard = Keyboard.current;
-        return keyboard != null && ( f == 3 ? keyboard.f3Key : keyboard.f4Key ).wasPressedThisFrame;
+        return keyboard != null && System.Enum.TryParse( InputSystemName( code ), out Key key ) && key != Key.None && keyboard[key].wasPressedThisFrame;
 #elif ENABLE_LEGACY_INPUT_MANAGER
-        return Input.GetKeyDown( f == 3 ? KeyCode.F3 : KeyCode.F4 );
+        return Input.GetKeyDown( code );
 #else
         return false;
 #endif
     }
+
+#if HEALTH_METRICS_INPUT_SYSTEM
+    // the two enums name a few keys differently
+    static string InputSystemName( KeyCode code ) => code switch
+    {
+        KeyCode.BackQuote => "Backquote",
+        KeyCode.Return => "Enter",
+        KeyCode.LeftControl => "LeftCtrl",
+        KeyCode.RightControl => "RightCtrl",
+        _ => code.ToString().Replace( "Alpha", "Digit" ).Replace( "Keypad", "Numpad" ),
+    };
+#endif
 
     void GatherRows()
     {

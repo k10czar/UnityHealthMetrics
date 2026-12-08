@@ -6,7 +6,7 @@ How your game runs on a player's machine: an in-game panel and a text report, in
 
 ## What it does
 
-- **Panel.** `F3` cycles hidden, see-through and solid; `F4` shows the parts of each probe. FPS, frame time, memory, hitches, the last 240 frames against the 60 and 30 FPS budgets, and each system's cost, heaviest first.
+- **Panel.** `F3` cycles hidden, see-through and solid; `F4` shows the parts of each probe (both keys can be changed). FPS, frame time, memory, hitches, the last 240 frames against the target and minimum FPS budgets (60 and 30 by default), and each system's cost, heaviest first.
 - **Probes.** One per system, around its per-frame work. Every instance adds into the same probe, and a probe can be a part of another.
 - **Events.** One-off timings such as loads and saves.
 - **Report.** When the game closes, `health-metrics_<date>.txt` is written beside `Player.log`: the build, the machine, frame times, the hitches with their scene, GC and GPU time, every probe and every event. Ask a tester for that file.
@@ -52,6 +52,18 @@ HealthMetrics.EventEnd( "Level.Load" );
 HealthMetrics.Record( "Save.Upload", milliseconds );            // something else timed it
 HealthMetrics.SetLabel( () => "1.4.2 internal" );               // what names the build
 ```
+
+## Settings
+
+**Project Settings → K10 → 📊 Health Metrics**, with a live preview of the panel:
+
+| Group | What you can change | Default |
+|---|---|---|
+| Appearance | Background, see-through opacity, scale, title, accent, text and muted colors, good / warning / bad colors | the picture above |
+| Budgets | Target and minimum FPS, what counts as a hitch, per-system warning and bad costs | 60 and 30 FPS, 50 ms, 0.5 and 2 ms |
+| Keys | Panel and details keys | `F3`, `F4` |
+
+They are saved to `ProjectSettings/HealthMetrics.json`: commit it to share them. Builds with `HEALTH_METRICS` copy it into StreamingAssets, so no asset is added to your project. On Android and Web the panel shows the defaults until the file has loaded.
 
 ## Works with
 

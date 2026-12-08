@@ -28,8 +28,8 @@ public sealed class HealthMetricsScreenshot : EditorWindow
         window.titleContent = new GUIContent( "📊 Health Metrics" );
         window.ShowUtility();
         window.data = Mock();
-        // 40 of margin, the panel's fixed parts and its rows (see HealthMetricsPanelView.Draw)
-        window.height = 40 + 16 + 26 + 64 + 104 + 24 + window.data.rows.Count * 22 + 34 + 16;
+        // 40 of margin around the panel
+        window.height = 40 + HealthMetricsPanelView.Height( window.data.rows.Count );
         window.position = new Rect( 80, 80, WIDTH, window.height );
         EditorApplication.update += window.Tick;
     }
@@ -42,7 +42,8 @@ public sealed class HealthMetricsScreenshot : EditorWindow
         // the numbers as an English page shows them (1.28 GB, not 1,28 GB)
         var culture = CultureInfo.CurrentCulture;
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-        try { view.Draw( data, HealthMetricsPanelView.Mode.Solid, true, 1080 ); }
+        // the default settings: the README does not show this project's
+        try { view.Draw( data, new HealthMetricsSettings(), HealthMetricsPanelView.Mode.Solid, true, 1 ); }
         finally { CultureInfo.CurrentCulture = culture; }
     }
 
@@ -56,7 +57,7 @@ public sealed class HealthMetricsScreenshot : EditorWindow
         finally { Close(); }
     }
 
-    static HealthMetricsSnapshot Mock()
+    internal static HealthMetricsSnapshot Mock()
     {
         var data = new HealthMetricsSnapshot
         {

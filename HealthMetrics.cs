@@ -18,7 +18,7 @@ using UnityEngine.SceneManagement;
 /// - Record( key, ms ): an event that something else timed.
 /// - SetLabel: what names the build in the panel and the report. By default the version, with the build code when
 ///   Unity Shipyard stamped one (StreamingAssets/build_info.txt).
-/// F3 shows the panel (HealthMetricsPanel). At quit, the report (build, machine, frame times, hitches, probes, events)
+/// F3 shows the panel (HealthMetricsPanel). Colors, frame budgets and keys: Project Settings → K10 → Health Metrics. At quit, the report (build, machine, frame times, hitches, probes, events)
 /// goes to health-metrics_*.txt beside Player.log.
 /// </summary>
 public static class HealthMetrics
@@ -265,8 +265,7 @@ public static class HealthMetrics
         }
     }
     const int MAX_HITCHES = 40;
-    const float HITCH_MS = 50;
-    static int sessionFrames, over16, over33;
+    static int sessionFrames, overTarget, overMinimum;
     static double sessionMs, worstMs;
     static float startTime;
 
@@ -283,7 +282,8 @@ public static class HealthMetrics
         fixedSteps = 0;
         sceneName = null;
         frameTick = previousTick = 0;
-        sessionFrames = over16 = over33 = sessionHitches = 0;
+        sessionFrames = overTarget = overMinimum = sessionHitches = 0;
+        HealthMetricsSettings.Reload();
         sessionMs = worstMs = 0;
         stampedLabel = null;
         System.Array.Clear( FrameHistory, 0, HISTORY );
@@ -316,7 +316,7 @@ public static class HealthMetrics
         gcAlloc = Unity.Profiling.ProfilerRecorder.StartNew( Unity.Profiling.ProfilerCategory.Memory, "GC Allocated In Frame" );
         Application.quitting -= WriteReport;
         Application.quitting += WriteReport;
-        UnityEngine.Debug.Log( $"📊 <color={NAMES}>Health metrics</color> <color={SUCCESS}>on</color>: <color={NUMBERS}>F3</color> panel, <color={NUMBERS}>F4</color> details" );
+        UnityEngine.Debug.Log( $"📊 <color={NAMES}>Health metrics</color> <color={SUCCESS}>on</color>: <color={NUMBERS}>{HealthMetricsSettings.Current.panelKey}</color> panel, <color={NUMBERS}>{HealthMetricsSettings.Current.detailsKey}</color> details" );
     }
 
     internal static void CountFixedStep() => fixedSteps++;
@@ -371,10 +371,11 @@ public static class HealthMetrics
         sessionFrames++;
         sessionMs += ms;
         if( ms > worstMs ) worstMs = ms;
-        if( ms > 1000f / 60 ) over16++;
-        if( ms > 1000f / 30 ) over33++;
-        if( ms > HITCH_MS ) sessionHitches++;
-        bool keepHitch = ms > HITCH_MS && hitches.Count < MAX_HITCHES;
+        var settings = HealthMetricsSettings.Current;
+        if( ms > settings.TargetMs ) overTarget++;
+        if( ms > settings.MinimumMs ) overMinimum++;
+        if( ms > settings.hitchMs ) sessionHitches++;
+        bool keepHitch = ms > settings.hitchMs && hitches.Count < MAX_HITCHES;
         if( !slowByScene.TryGetValue( sceneName, out var slow ) )
             slowByScene.Add( sceneName, slow = new List<SlowFrame>( SLOW_PER_SCENE ) );
         bool keepSlow = slow.Count < SLOW_PER_SCENE || ms > slow[slow.Count - 1].ms;
@@ -411,8 +412,9 @@ public static class HealthMetrics
             sb.AppendLine( "== Frames" );
             var avg = sessionMs / Mathf.Max( 1, sessionFrames );
             sb.AppendLine( $"{sessionFrames} frames, average {avg:F2} ms ({1000 / Mathf.Max( .001f, (float)avg ):N0} fps), worst {worstMs:F1} ms" );
-            sb.AppendLine( $"Over 16.7 ms: {over16} ({100f * over16 / Mathf.Max( 1, sessionFrames ):F1}%), over 33.3 ms: {over33} ({100f * over33 / Mathf.Max( 1, sessionFrames ):F1}%)" );
-            sb.AppendLine( $"Hitches over {HITCH_MS} ms: {sessionHitches} (the first {MAX_HITCHES} listed)" );
+            var settings = HealthMetricsSettings.Current;
+            sb.AppendLine( $"Over {settings.TargetMs:F1} ms: {overTarget} ({100f * overTarget / Mathf.Max( 1, sessionFrames ):F1}%), over {settings.MinimumMs:F1} ms: {overMinimum} ({100f * overMinimum / Mathf.Max( 1, sessionFrames ):F1}%)" );
+            sb.AppendLine( $"Hitches over {settings.hitchMs} ms: {sessionHitches} (the first {MAX_HITCHES} listed)" );
             foreach( var frame in hitches ) frame.Append( sb );
             sb.AppendLine( $"Slowest {SLOW_PER_SCENE} frames per scene (top CPU probes, allocation counter when available, net managed heap change, gen-0 collections and matched GPU time)" );
             foreach( var sceneFrames in slowByScene.Values )
