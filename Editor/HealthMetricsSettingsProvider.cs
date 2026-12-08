@@ -26,13 +26,12 @@ static class HealthMetricsSettingsProvider
 
     static HealthMetricsPanelView view;
     static HealthMetricsSnapshot mock;
-    static SettingsProvider provider;
     // the page's width, measured on a repaint and used from the next layout on, so both passes lay out the same; when the
     // page shrinks, the last layout's columns hold it wide for a few repaints, each one narrower
     static float measuredWidth, width;
 
     [SettingsProvider]
-    static SettingsProvider Create() => provider = new( "Project/K10/Health Metrics", SettingsScope.Project )
+    static SettingsProvider Create() => new( "Project/K10/Health Metrics", SettingsScope.Project )
     {
         label = "📊 Health Metrics",
         keywords = new[] { "health", "metrics", "panel", "fps", "performance", "hitch" },
@@ -47,7 +46,7 @@ static class HealthMetricsSettingsProvider
         if( Event.current.type == EventType.Repaint && !Mathf.Approximately( full.width, measuredWidth ) )
         {
             measuredWidth = full.width;
-            provider?.Repaint();
+            SettingsService.RepaintAllSettingsWindow();
         }
         if( Event.current.type == EventType.Layout ) width = measuredWidth;
 
