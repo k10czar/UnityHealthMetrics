@@ -8,7 +8,7 @@ How your game runs on a player's machine: an in-game panel and a text report, in
 
 ## What it does
 
-- **Panel.** `F3` cycles hidden, see-through and solid; `F4` shows the parts of each probe (both keys can be changed). FPS, frame time, CPU main thread, CPU render thread and GPU time (smoothed, with the peak of the last seconds, graded against the same budgets), memory, hitches, the last 240 frames against the target and minimum FPS budgets (60 and 30 by default), and each system's cost, heaviest first.
+- **Panel.** `F3` cycles hidden, see-through and solid; `F4` shows the parts of each probe. On a pad, `L3` + `R3` cycles the panel and `View` shows the parts while it is open (keys and chords can be changed). The hints at the bottom name the keys or the pad buttons, whichever was used last. FPS, frame time, CPU main thread, CPU render thread and GPU time (smoothed, with the peak of the last seconds, graded against the same budgets), memory, hitches, the last 240 frames against the target and minimum FPS budgets (60 and 30 by default), and each system's cost, heaviest first.
 - **Probes.** One per system, around its per-frame work. Every instance adds into the same probe, and a probe can be a part of another.
 - **Events.** One-off timings such as loads and saves.
 - **Report.** When the game closes, `health-metrics_<date>.txt` is written beside `Player.log`: the build, the machine, frame times, the hitches with their scene, GC and GPU time, the session's average and worst CPU and GPU time, every probe and every event. Ask a tester for that file.
@@ -19,7 +19,7 @@ How your game runs on a player's machine: an in-game panel and a text report, in
 ## Requirements
 
 - Unity 6 or newer.
-- No dependency. With the Input System package, `F3`/`F4` are read through it; without it, through the old input manager.
+- No dependency. The keys and pad chords are read through the Input System when the project has it on (package installed and in **Active Input Handling**), else through the old input manager. With both on, the settings choose one.
 - CPU and GPU frame times come from Unity's `FrameTimingManager`. The editor and development builds always have it; a release player needs **Player Settings → Other → Frame Timing Stats** on, else the panel shows `n/a`. In the Editor, a build with `HEALTH_METRICS` turns it on for the length of that build and restores your setting afterwards (`HealthMetricsBuildSettings`), so only the builds that measure pay for it. GPU time arrives a few frames late and some platforms or graphics APIs do not report it (the panel shows `–` until a reading comes). Matching a GPU time to a slow frame in the report needs Windows.
 
 ## Install
@@ -27,7 +27,7 @@ How your game runs on a player's machine: an in-game panel and a text report, in
 In Unity, **Window → Package Manager → + → Install package from git URL**:
 
 ```
-https://github.com/k10czar/UnityHealthMetrics.git#v1.0.1
+https://github.com/k10czar/UnityHealthMetrics.git#v1.0.2
 ```
 
 Or add it to your project's `Assets/`, for example as a git submodule (use one of the two, not both):
@@ -63,13 +63,14 @@ HealthMetrics.SetLabel( () => "1.4.2 internal" );               // what names th
 
 ## Settings
 
-**Project Settings → K10 → 📊 Health Metrics**, with a live preview of the panel:
+**Project Settings → K10 → 📊 Health Metrics**, with a live preview of the see-through panel over a TV test card, beside the fields (stacked above them on a narrow window):
 
 | Group | What you can change | Default |
 |---|---|---|
 | Appearance | Background, see-through opacity, scale, title, accent, text and muted colors, good / warning / bad colors | the picture above |
 | Budgets | Target and minimum FPS, what counts as a hitch, per-system warning and bad costs | 60 and 30 FPS, 50 ms, 0.5 and 2 ms |
 | Keys | Panel and details keys | `F3`, `F4` |
+| Pad | Panel and details chords, up to three buttons each, for the Input System and for the old input manager (joystick button numbers, which change with the platform). Both are shown; the one the project does not read is grayed out, and with both inputs on, **Read from** picks one | `L3` + `R3`, `View` |
 
 They are saved to `ProjectSettings/HealthMetrics.json`: commit it to share them. Builds with `HEALTH_METRICS` copy it into StreamingAssets, so no asset is added to your project. On Android and Web the panel shows the defaults until the file has loaded.
 

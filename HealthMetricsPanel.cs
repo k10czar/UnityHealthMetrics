@@ -2,14 +2,15 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Profiling;
-#if HEALTH_METRICS_INPUT_SYSTEM
+#if HEALTH_METRICS_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
 #endif
 using Mode = HealthMetricsPanelView.Mode;
 
 /// <summary>
 /// Health metrics' on-screen panel (HealthMetrics installs it). The panel key (F3) cycles hidden, see-through (to keep playing with the
-/// game visible behind it) and solid; the details key (F4) adds the probes' parts. The probes show heaviest first.
+/// game visible behind it) and solid; the details key (F4) adds the probes' parts. Each also has a pad chord (L3 + R3,
+/// and View, read only while the panel shows, by default); the hints name the keys or the chords, whichever was used last. Read from the input the project uses (HealthMetricsSettings). The probes show heaviest first.
 /// It samples every frame for the report even while hidden. HealthMetricsPanelView draws it.
 /// </summary>
 public class HealthMetricsPanel : MonoBehaviour
@@ -32,9 +33,11 @@ public class HealthMetricsPanel : MonoBehaviour
     void Update()
     {
         var settings = HealthMetricsSettings.Current;
-        if( Pressed( settings.panelKey ) ) mode = (Mode)( ( (int)mode + 1 ) % 3 );
-        if( Pressed( settings.detailsKey ) ) details = !details;
+        if( Pressed( settings, settings.panelKey ) || Chord( settings, settings.panelPad, settings.panelJoystick ) ) mode = (Mode)( ( (int)mode + 1 ) % 3 );
         if( !visible ) return;
+        // the parts only while the panel shows: their chord can then be one button that the game also uses
+        if( Pressed( settings, settings.detailsKey ) || Chord( settings, settings.detailsPad, settings.detailsJoystick ) ) details = !details;
+        TrackDevice( settings );
 
         // the numbers on top change twice a second, readable rather than flickering
         var ms = Time.unscaledDeltaTime * 1000f;
@@ -73,23 +76,103 @@ public class HealthMetricsPanel : MonoBehaviour
             data.rows.Add( new HealthMetricsSnapshot.Row { name = probe.Name, part = probe.Parent != null, idle = frame - probe.Frame > IDLE_FRAMES,
                 ms = probe.SmoothMs, peak = probe.PeakMs, calls = probe.LastCalls } );
         var settings = HealthMetricsSettings.Current;
+        view.padHints = usingPad;
         view.Draw( data, settings, mode, details, Mathf.Clamp( Screen.height / 1080f, .7f, 2f ) * settings.scale );
     }
 
-    // from the Input System when the project has it, else the old input manager
-    static bool Pressed( KeyCode code )
+    // from the input the project reads (HealthMetricsSettings.ReadsInputSystem)
+    static bool Pressed( HealthMetricsSettings settings, KeyCode code )
     {
-#if HEALTH_METRICS_INPUT_SYSTEM
-        var keyboard = Keyboard.current;
-        return keyboard != null && System.Enum.TryParse( InputSystemName( code ), out Key key ) && key != Key.None && keyboard[key].wasPressedThisFrame;
-#elif ENABLE_LEGACY_INPUT_MANAGER
-        return Input.GetKeyDown( code );
-#else
+#if HEALTH_METRICS_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM
+        if( settings.ReadsInputSystem )
+        {
+            var keyboard = Keyboard.current;
+            return keyboard != null && System.Enum.TryParse( InputSystemName( code ), out Key key ) && key != Key.None && keyboard[key].wasPressedThisFrame;
+        }
+#endif
+#if ENABLE_LEGACY_INPUT_MANAGER
+        if( settings.ReadsInputManager ) return Input.GetKeyDown( code );
+#endif
         return false;
+    }
+
+    // the hints follow the last thing pressed: a key (or the mouse) or a pad button
+    bool usingPad;
+#if HEALTH_METRICS_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM
+    static UnityEngine.InputSystem.LowLevel.GamepadButton[] padButtons;
+#endif
+
+    void TrackDevice( HealthMetricsSettings settings )
+    {
+#if HEALTH_METRICS_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM
+        if( settings.ReadsInputSystem )
+        {
+            var keyboard = Keyboard.current;
+            var mouse = Mouse.current;
+            if( ( keyboard != null && keyboard.anyKey.wasPressedThisFrame ) || ( mouse != null && mouse.leftButton.wasPressedThisFrame ) ) usingPad = false;
+            if( padButtons == null )
+            {
+                var buttons = new List<UnityEngine.InputSystem.LowLevel.GamepadButton>();
+                foreach( var name in HealthMetricsSettings.PAD_BUTTONS )
+                    if( System.Enum.TryParse( name, out UnityEngine.InputSystem.LowLevel.GamepadButton button ) ) buttons.Add( button );
+                padButtons = buttons.ToArray();
+            }
+            foreach( var gamepad in Gamepad.all )
+                foreach( var button in padButtons )
+                    if( gamepad[button].wasPressedThisFrame ) { usingPad = true; return; }
+            return;
+        }
+#endif
+#if ENABLE_LEGACY_INPUT_MANAGER
+        if( settings.ReadsInputManager && Input.anyKeyDown )
+        {
+            usingPad = false;
+            for( var code = KeyCode.JoystickButton0; code <= KeyCode.JoystickButton19; code++ )
+                if( Input.GetKeyDown( code ) ) { usingPad = true; return; }
+        }
 #endif
     }
 
-#if HEALTH_METRICS_INPUT_SYSTEM
+    // every button of the chord held and one of them pressed this frame, so it fires once; empty slots are skipped
+    static bool Chord( HealthMetricsSettings settings, string[] pad, KeyCode[] joystick )
+    {
+#if HEALTH_METRICS_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM
+        if( settings.ReadsInputSystem )
+        {
+            foreach( var gamepad in Gamepad.all )
+            {
+                bool held = true, pressed = false, any = false;
+                foreach( var name in pad )
+                {
+                    if( string.IsNullOrEmpty( name ) || !System.Enum.TryParse( name, out UnityEngine.InputSystem.LowLevel.GamepadButton button ) ) continue;
+                    var control = gamepad[button];
+                    any = true;
+                    held &= control.isPressed;
+                    pressed |= control.wasPressedThisFrame;
+                }
+                if( any && held && pressed ) return true;
+            }
+            return false;
+        }
+#endif
+#if ENABLE_LEGACY_INPUT_MANAGER
+        if( settings.ReadsInputManager )
+        {
+            bool held = true, pressed = false, any = false;
+            foreach( var code in joystick )
+            {
+                if( code == KeyCode.None ) continue;
+                any = true;
+                held &= Input.GetKey( code );
+                pressed |= Input.GetKeyDown( code );
+            }
+            return any && held && pressed;
+        }
+#endif
+        return false;
+    }
+
+#if HEALTH_METRICS_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM
     // the two enums name a few keys differently
     static string InputSystemName( KeyCode code ) => code switch
     {

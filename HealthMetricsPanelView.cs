@@ -46,6 +46,9 @@ internal sealed class HealthMetricsPanelView
     const float PAD = 16;
     const float ROW_HEIGHT = 22;
 
+    /// <summary>The hints name the pad's chords instead of the keys (the last input used was a pad).</summary>
+    internal bool padHints;
+
     Mode mode;
     HealthMetricsSettings settings;
     GUIStyle label;
@@ -158,9 +161,9 @@ internal sealed class HealthMetricsPanelView
 
         // keys
         y += 10;
-        var keyX = Key( x, y, settings.panelKey.ToString() );
+        var keyX = Key( x, y, padHints ? settings.PanelChordName : settings.panelKey.ToString() );
         keyX = Hint( keyX, y, mode == Mode.Clear ? "solid" : "hide" );
-        keyX = Key( keyX + 12, y, settings.detailsKey.ToString() );
+        keyX = Key( keyX + 12, y, padHints ? settings.DetailsChordName : settings.detailsKey.ToString() );
         Hint( keyX, y, details ? "hide parts" : "show parts" );
         Text( new Rect( x, y + 2, w, 18 ), "ms per frame, averaged", settings.muted, 11, FontStyle.Italic, TextAnchor.UpperRight );
     }

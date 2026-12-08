@@ -5,17 +5,29 @@ using UnityEngine;
 using Mode = HealthMetricsPanelView.Mode;
 
 /// <summary>
-/// Project Settings → K10 → 📊 Health Metrics: the colors, budgets and keys of this project's panel, with a preview of
+/// Project Settings → K10 → 📊 Health Metrics: the colors, budgets, keys and pad chords of this project's panel, with a preview of
 /// it on the made-up game of the README screenshot. Saved on every change (HealthMetricsSettings).
+/// The preview sits on the left and the fields on the right, half and half until the preview reaches its full size
+/// (the panel as on a 1080p screen, times the scale); the fields take what is left. A narrow page stacks them, the
+/// preview on top and shrunk to the page's width.
 /// </summary>
 static class HealthMetricsSettingsProvider
 {
+    // the panel and its margin, as HealthMetricsPanelView draws it at scale 1
+    const float PREVIEW_WIDTH = 580;
+    const float GAP = 16;
+    // below it, the fields stack under the preview
+    const float MIN_FIELDS_WIDTH = 300;
+
     static HealthMetricsPanelView view;
     static HealthMetricsSnapshot mock;
-    static bool seeThrough;
+    static SettingsProvider provider;
+    // the page's width, measured on a repaint and used from the next layout on, so both passes lay out the same; when the
+    // page shrinks, the last layout's columns hold it wide for a few repaints, each one narrower
+    static float measuredWidth, width;
 
     [SettingsProvider]
-    static SettingsProvider Create() => new( "Project/K10/Health Metrics", SettingsScope.Project )
+    static SettingsProvider Create() => provider = new( "Project/K10/Health Metrics", SettingsScope.Project )
     {
         label = "📊 Health Metrics",
         keywords = new[] { "health", "metrics", "panel", "fps", "performance", "hitch" },
@@ -26,19 +38,46 @@ static class HealthMetricsSettingsProvider
 
     static void Draw()
     {
+        var full = GUILayoutUtility.GetRect( 0, 0, GUILayout.ExpandWidth( true ) );
+        if( Event.current.type == EventType.Repaint && !Mathf.Approximately( full.width, measuredWidth ) )
+        {
+            measuredWidth = full.width;
+            provider?.Repaint();
+        }
+        if( Event.current.type == EventType.Layout ) width = measuredWidth;
+
         var s = HealthMetricsSettings.Current;
+        var previewMax = PREVIEW_WIDTH * s.scale;
+        var side = Mathf.Min( previewMax, ( width - GAP ) / 2 );
+        var stacked = width - GAP - side < MIN_FIELDS_WIDTH;
+
+        if( stacked )
+        {
+            Preview( s, Mathf.Min( previewMax, width ) );
+            Fields( s, width );
+            return;
+        }
+
+        EditorGUILayout.BeginHorizontal();
+        EditorGUILayout.BeginVertical( GUILayout.Width( side ) );
+        Preview( s, side );
+        EditorGUILayout.EndVertical();
+        GUILayout.Space( GAP );
+        EditorGUILayout.BeginVertical();
+        Fields( s, width - GAP - side );
+        EditorGUILayout.EndVertical();
+        EditorGUILayout.EndHorizontal();
+    }
+
+    static void Fields( HealthMetricsSettings s, float columnWidth )
+    {
         var labelWidth = EditorGUIUtility.labelWidth;
-        EditorGUIUtility.labelWidth = 200;
+        EditorGUIUtility.labelWidth = Mathf.Clamp( columnWidth * .45f, 120, 200 );
         EditorGUI.BeginChangeCheck();
 
-        Header( "Appearance" );
-        // the preview shows the mode the touched value belongs to
-        var background = Color( "Background", s.background );
-        if( background != s.background ) seeThrough = false;
-        s.background = background;
-        var opacity = EditorGUILayout.Slider( "See-through opacity", s.seeThroughOpacity, 0, 1 );
-        if( opacity != s.seeThroughOpacity ) seeThrough = true;
-        s.seeThroughOpacity = opacity;
+        Header( "🎨 Appearance" );
+        s.background = Color( "Background", s.background );
+        s.seeThroughOpacity = EditorGUILayout.Slider( "See-through opacity", s.seeThroughOpacity, 0, 1 );
         s.scale = EditorGUILayout.Slider( new GUIContent( "Scale", "On top of the scaling with the screen's height" ), s.scale, .5f, 2 );
         s.title = Color( "Title", s.title );
         s.accent = Color( "Accent stripe", s.accent );
@@ -48,16 +87,18 @@ static class HealthMetricsSettingsProvider
         s.warning = Color( "Warning", s.warning );
         s.bad = Color( "Bad", s.bad );
 
-        Header( "Budgets" );
+        Header( "⏱️ Budgets" );
         s.targetFps = Mathf.Max( 1, EditorGUILayout.DelayedIntField( new GUIContent( "Target FPS", "Frames inside it show as good" ), s.targetFps ) );
         s.minimumFps = Mathf.Clamp( EditorGUILayout.DelayedIntField( new GUIContent( "Minimum FPS", "Frames below it show as bad" ), s.minimumFps ), 1, s.targetFps );
         s.hitchMs = Mathf.Max( 1, EditorGUILayout.DelayedFloatField( new GUIContent( "Hitch (ms)", "A longer frame counts as a hitch" ), s.hitchMs ) );
         s.systemWarningMs = Mathf.Max( 0, EditorGUILayout.DelayedFloatField( new GUIContent( "System warning (ms)", "One system's cost per frame" ), s.systemWarningMs ) );
         s.systemBadMs = Mathf.Max( s.systemWarningMs, EditorGUILayout.DelayedFloatField( new GUIContent( "System bad (ms)", "One system's cost per frame" ), s.systemBadMs ) );
 
-        Header( "Keys" );
+        Header( "⌨️ Keys" );
         s.panelKey = (KeyCode)EditorGUILayout.EnumPopup( "Show the panel", s.panelKey );
         s.detailsKey = (KeyCode)EditorGUILayout.EnumPopup( "Show the parts", s.detailsKey );
+
+        Pad( s );
 
         if( EditorGUI.EndChangeCheck() ) File.WriteAllText( HealthMetricsSettings.EDITOR_PATH, JsonUtility.ToJson( s, true ) );
         EditorGUIUtility.labelWidth = labelWidth;
@@ -70,9 +111,108 @@ static class HealthMetricsSettingsProvider
             HealthMetricsSettings.Reload();
             GUIUtility.keyboardControl = 0;
         }
-
-        Preview( HealthMetricsSettings.Current );
     }
+
+    const int CHORD_SLOTS = 3;
+
+    static readonly string[] PAD_BUTTONS = HealthMetricsSettings.PAD_BUTTONS;
+    static readonly string[] PAD_LABELS = HealthMetricsSettings.PAD_LABELS;
+
+    // the old input manager's joystick buttons, named as Windows (XInput) numbers them
+    const int JOYSTICK_BUTTONS = 20;
+    static readonly string[] XINPUT = HealthMetricsSettings.XINPUT;
+    static string[] joystickLabels;
+    static string[] JoystickLabels
+    {
+        get
+        {
+            if( joystickLabels != null ) return joystickLabels;
+            joystickLabels = new string[JOYSTICK_BUTTONS + 1];
+            joystickLabels[0] = "—";
+            for( int i = 0; i < JOYSTICK_BUTTONS; i++ )
+                joystickLabels[i + 1] = i < XINPUT.Length ? $"{i} · {XINPUT[i]}" : $"Button {i}";
+            return joystickLabels;
+        }
+    }
+
+    // both inputs are shown; the one the project does not read is grayed out, saying why
+    static void Pad( HealthMetricsSettings s )
+    {
+        Header( "🎮 Pad" );
+        EditorGUILayout.LabelField( "Hold every button of a chord; it fires when the last one goes down. The parts' chord is read only while the panel shows. The panel's hints show the pad's chords once a pad button was the last thing pressed. Xbox names: on PlayStation A is Cross, Y Triangle, LB L1, View Share, Menu Options.", EditorStyles.wordWrappedMiniLabel );
+
+        var inputSystem = HealthMetricsSettings.InputSystemOn;
+        var inputManager = HealthMetricsSettings.InputManagerOn;
+        if( inputSystem && inputManager )
+            s.inputSource = (HealthMetricsSettings.InputSource)EditorGUILayout.Popup( new GUIContent( "Read from", "The project has both inputs on (Active Input Handling: Both): the panel reads one" ),
+                (int)s.inputSource, new[] { "Input System", "Input Manager (old)" } );
+
+        SubHeader( "Input System" );
+        using( new EditorGUI.DisabledScope( !s.ReadsInputSystem ) )
+        {
+            s.panelPad = PadChord( "Show the panel", s.panelPad );
+            s.detailsPad = PadChord( "Show the parts", s.detailsPad );
+        }
+        if( !inputSystem ) Note( "Works once the Input System package is installed and Player Settings → Active Input Handling includes it." );
+        else if( !s.ReadsInputSystem ) Note( "Not used: the panel reads the Input Manager (Read from, above)." );
+
+        SubHeader( "Input Manager (old)" );
+        using( new EditorGUI.DisabledScope( !s.ReadsInputManager ) )
+        {
+            s.panelJoystick = JoystickChord( "Show the panel", s.panelJoystick );
+            s.detailsJoystick = JoystickChord( "Show the parts", s.detailsJoystick );
+        }
+        if( !inputManager ) Note( "Works once Player Settings → Active Input Handling includes the Input Manager (old)." );
+        else if( !s.ReadsInputManager ) Note( "Not used: the panel reads the Input System (Read from, above)." );
+        else Note( "Button numbers change with the platform: the names beside them are Windows' (XInput)." );
+    }
+
+    static string[] PadChord( string label, string[] chord )
+    {
+        var slots = Slots( chord, "" );
+        ChordRow( label, i =>
+        {
+            var at = Mathf.Max( 0, System.Array.IndexOf( PAD_BUTTONS, slots[i] ) );
+            slots[i] = PAD_BUTTONS[EditorGUILayout.Popup( at, PAD_LABELS, GUILayout.MinWidth( 40 ) )];
+        } );
+        return slots;
+    }
+
+    static KeyCode[] JoystickChord( string label, KeyCode[] chord )
+    {
+        var slots = Slots( chord, KeyCode.None );
+        ChordRow( label, i =>
+        {
+            var button = slots[i] - KeyCode.JoystickButton0;
+            var at = button >= 0 && button < JOYSTICK_BUTTONS ? button + 1 : 0;
+            at = EditorGUILayout.Popup( at, JoystickLabels, GUILayout.MinWidth( 40 ) );
+            slots[i] = at == 0 ? KeyCode.None : KeyCode.JoystickButton0 + ( at - 1 );
+        } );
+        return slots;
+    }
+
+    static T[] Slots<T>( T[] chord, T empty )
+    {
+        var slots = new T[CHORD_SLOTS];
+        for( int i = 0; i < CHORD_SLOTS; i++ ) slots[i] = chord != null && i < chord.Length ? chord[i] : empty;
+        return slots;
+    }
+
+    static void ChordRow( string label, System.Action<int> slot )
+    {
+        EditorGUILayout.BeginHorizontal();
+        EditorGUILayout.PrefixLabel( label );
+        for( int i = 0; i < CHORD_SLOTS; i++ ) slot( i );
+        EditorGUILayout.EndHorizontal();
+    }
+
+    static void SubHeader( string title )
+    {
+        EditorGUILayout.Space( 2 );
+        EditorGUILayout.LabelField( title, EditorStyles.miniBoldLabel );
+    }
+
+    static void Note( string text ) => EditorGUILayout.LabelField( text, EditorStyles.wordWrappedMiniLabel );
 
     static void Header( string title )
     {
@@ -82,27 +222,65 @@ static class HealthMetricsSettingsProvider
 
     static Color Color( string label, Color value ) => EditorGUILayout.ColorField( label, value );
 
-    // as on a 1080p screen
-    static void Preview( HealthMetricsSettings settings )
+    // the see-through panel over a TV test card, shrunk to the width it is given
+    static void Preview( HealthMetricsSettings settings, float previewWidth )
     {
-        Header( "Preview (made-up numbers)" );
-        seeThrough = GUILayout.Toolbar( seeThrough ? 1 : 0, new[] { "Solid", "See-through" }, GUILayout.Width( 240 ) ) == 1;
+        Header( "👁️ Preview (made-up numbers)" );
+        if( previewWidth < 1 ) return;
         view ??= new HealthMetricsPanelView();
         mock ??= HealthMetricsScreenshot.Mock();
-        var scale = settings.scale;
-        var at = GUILayoutUtility.GetRect( 580 * scale, ( 40 + HealthMetricsPanelView.Height( mock.rows.Count ) ) * scale, GUILayout.ExpandWidth( false ) );
+        var height = ( 40 + HealthMetricsPanelView.Height( mock.rows.Count ) ) * previewWidth / PREVIEW_WIDTH;
+        var at = GUILayoutUtility.GetRect( 0, height, GUILayout.ExpandWidth( true ), GUILayout.MaxWidth( previewWidth ) );
         if( Event.current.type != EventType.Repaint ) return;
+        var scale = at.width / PREVIEW_WIDTH;
         GUI.BeginGroup( at );
-        // stripes of a bright "game" behind, to judge the see-through mode
-        for( int i = 0; i * 58 < at.width; i++ )
-            EditorGUI.DrawRect( new Rect( i * 58, 0, 58, at.height ), i % 2 == 0 ? new UnityEngine.Color( .28f, .45f, .30f ) : new UnityEngine.Color( .55f, .52f, .42f ) );
+        TestCard( new Rect( 0, 0, at.width, at.height ) );
         var culture = CultureInfo.CurrentCulture;
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-        try { view.Draw( mock, settings, seeThrough ? Mode.Clear : Mode.Solid, true, scale ); }
+        try { view.Draw( mock, settings, Mode.Clear, true, scale ); }
         finally
         {
             CultureInfo.CurrentCulture = culture;
             GUI.EndGroup();
         }
+    }
+
+    static readonly UnityEngine.Color[] BARS =
+    {
+        new( .75f, .75f, .75f ), new( .75f, .75f, 0 ), new( 0, .75f, .75f ), new( 0, .75f, 0 ),
+        new( .75f, 0, .75f ), new( .75f, 0, 0 ), new( 0, 0, .75f ),
+    };
+    static readonly UnityEngine.Color BLACK = new( .075f, .075f, .075f );
+
+    // SMPTE color bars: every bright color behind the text, and the near-blacks at the bottom for the dark scenes
+    static void TestCard( Rect r )
+    {
+        var bar = r.width / 7;
+        var top = r.height * .67f;
+        var middle = r.height * .08f;
+        for( int i = 0; i < 7; i++ )
+        {
+            EditorGUI.DrawRect( new Rect( r.x + i * bar, r.y, bar + 1, top ), BARS[i] );
+            // the reversed strip: blue, black, magenta, black, cyan, black, gray
+            EditorGUI.DrawRect( new Rect( r.x + i * bar, r.y + top, bar + 1, middle ), i % 2 == 1 ? BLACK : BARS[6 - i] );
+        }
+
+        // -I, white, +Q, black, then the near-blacks (below, at and above black), black
+        var y = r.y + top + middle;
+        var h = r.yMax - y;
+        var x = r.x;
+        void Block( float bars, UnityEngine.Color color )
+        {
+            EditorGUI.DrawRect( new Rect( x, y, bar * bars + 1, h ), color );
+            x += bar * bars;
+        }
+        Block( 1.25f, new( 0, .13f, .3f ) );
+        Block( 1.25f, UnityEngine.Color.white );
+        Block( 1.25f, new( .2f, 0, .42f ) );
+        Block( 1.25f, BLACK );
+        Block( 1 / 3f, new( .035f, .035f, .035f ) );
+        Block( 1 / 3f, BLACK );
+        Block( 1 / 3f, new( .115f, .115f, .115f ) );
+        Block( 1, BLACK );
     }
 }

@@ -37,6 +37,81 @@ internal sealed class HealthMetricsSettings
     public KeyCode panelKey = KeyCode.F3;
     public KeyCode detailsKey = KeyCode.F4;
 
+    // pad chords: every button held, one of them just pressed, on any pad
+    public enum InputSource { InputSystem, InputManager }
+    [Tooltip( "Which input the panel reads when the project has both on (Active Input Handling: Both)" )]
+    public InputSource inputSource = InputSource.InputSystem;
+    // Input System: GamepadButton names, the same on every platform; empty for none
+    public string[] panelPad = { "LeftStick", "RightStick" };
+    // read only while the panel shows, so one button is enough
+    public string[] detailsPad = { "Select" };
+    // old input manager: joystick buttons, whose numbers change with the platform (these are Windows' XInput:
+    // 6 View, 8 L3, 9 R3); None for none
+    public KeyCode[] panelJoystick = { KeyCode.JoystickButton8, KeyCode.JoystickButton9 };
+    public KeyCode[] detailsJoystick = { KeyCode.JoystickButton6 };
+
+    /// <summary>Input System's GamepadButton names, and their Xbox names, short to fit the panel's hints.</summary>
+    public static readonly string[] PAD_BUTTONS =
+    {
+        "", "South", "East", "West", "North", "DpadUp", "DpadDown", "DpadLeft", "DpadRight",
+        "LeftShoulder", "RightShoulder", "LeftTrigger", "RightTrigger", "LeftStick", "RightStick", "Start", "Select",
+    };
+    public static readonly string[] PAD_LABELS =
+    {
+        "—", "A", "B", "X", "Y", "D-pad up", "D-pad down", "D-pad left", "D-pad right",
+        "LB", "RB", "LT", "RT", "L3", "R3", "Menu", "View",
+    };
+    /// <summary>The old input manager's first joystick buttons, as Windows (XInput) numbers them.</summary>
+    public static readonly string[] XINPUT = { "A", "B", "X", "Y", "LB", "RB", "View", "Menu", "L3", "R3" };
+
+    /// <summary>The panel's chord as players read it (L3+R3), from the input it reads.</summary>
+    public string PanelChordName => ChordName( panelPad, panelJoystick );
+    /// <summary>The details' chord as players read it.</summary>
+    public string DetailsChordName => ChordName( detailsPad, detailsJoystick );
+
+    string ChordName( string[] pad, KeyCode[] joystick )
+    {
+        var names = new System.Collections.Generic.List<string>();
+        if( ReadsInputSystem )
+        {
+            foreach( var button in pad )
+            {
+                var at = Array.IndexOf( PAD_BUTTONS, button );
+                if( at > 0 ) names.Add( PAD_LABELS[at] );
+            }
+        }
+        else
+        {
+            foreach( var code in joystick )
+            {
+                var number = code - KeyCode.JoystickButton0;
+                if( number >= 0 && number < 20 ) names.Add( number < XINPUT.Length ? XINPUT[number] : $"B{number}" );
+            }
+        }
+        return names.Count > 0 ? string.Join( "+", names ) : "–";
+    }
+
+    /// <summary>The Input System package is in the project and Active Input Handling reads it.</summary>
+    public static bool InputSystemOn =>
+#if HEALTH_METRICS_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM
+        true;
+#else
+        false;
+#endif
+
+    /// <summary>Active Input Handling reads the old input manager.</summary>
+    public static bool InputManagerOn =>
+#if ENABLE_LEGACY_INPUT_MANAGER
+        true;
+#else
+        false;
+#endif
+
+    /// <summary>The Input System is read: alone, or chosen when both are on.</summary>
+    public bool ReadsInputSystem => InputSystemOn && ( !InputManagerOn || inputSource == InputSource.InputSystem );
+    /// <summary>The old input manager is read: alone, or chosen when both are on.</summary>
+    public bool ReadsInputManager => InputManagerOn && !ReadsInputSystem;
+
     public float TargetMs => 1000f / Mathf.Max( 1, targetFps );
     public float MinimumMs => 1000f / Mathf.Max( 1, minimumFps );
 
