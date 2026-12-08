@@ -49,6 +49,8 @@ internal sealed class HealthMetricsPanelView
     Mode mode;
     HealthMetricsSettings settings;
     GUIStyle label;
+    // applied to each rect and font here: scaling with GUI.matrix also scales the clipping of what holds the panel
+    float scale;
 
     /// <summary>The 1080p layout's height for that many rows, without the margin around the panel.</summary>
     internal static float Height( int rows ) => PAD + 26 + 64 + 64 + 104 + 24 + rows * ROW_HEIGHT + 34 + PAD;
@@ -61,8 +63,7 @@ internal sealed class HealthMetricsPanelView
         var rows = data.rows;
         label ??= new GUIStyle( GUI.skin.label ) { richText = false, wordWrap = false, clipping = TextClipping.Clip, padding = new RectOffset() };
 
-        var matrix = GUI.matrix;
-        GUI.matrix = matrix * Matrix4x4.Scale( new Vector3( scale, scale, 1 ) );
+        this.scale = scale;
 
         var panel = new Rect( 20, 20, WIDTH, Height( rows.Count ) );
         var panelColor = settings.background;
@@ -162,8 +163,6 @@ internal sealed class HealthMetricsPanelView
         keyX = Key( keyX + 12, y, settings.detailsKey.ToString() );
         Hint( keyX, y, details ? "hide parts" : "show parts" );
         Text( new Rect( x, y + 2, w, 18 ), "ms per frame, averaged", settings.muted, 11, FontStyle.Italic, TextAnchor.UpperRight );
-
-        GUI.matrix = matrix;
     }
 
     void Stat( Rect at, string title, string value, string note, Color color )
@@ -188,9 +187,9 @@ internal sealed class HealthMetricsPanelView
 
     float Key( float x, float y, string key )
     {
-        label.fontSize = 10;
+        label.fontSize = FontSize( 10 );
         label.fontStyle = FontStyle.Bold;
-        var r = new Rect( x, y, Mathf.Max( 26, label.CalcSize( new GUIContent( key ) ).x + 12 ), 18 );
+        var r = new Rect( x, y, Mathf.Max( 26, label.CalcSize( new GUIContent( key ) ).x / scale + 12 ), 18 );
         Fill( r, LINE, 4 );
         Fill( new Rect( r.x, r.yMax - 2, r.width, 2 ), new Color( 1, 1, 1, .12f ), 1 );
         Text( new Rect( r.x, r.y + 2, r.width, 16 ), key, settings.text, 10, FontStyle.Bold, TextAnchor.UpperCenter );
@@ -200,12 +199,17 @@ internal sealed class HealthMetricsPanelView
     float Hint( float x, float y, string text )
     {
         Text( new Rect( x, y + 2, 120, 18 ), text, settings.muted, 11, FontStyle.Normal );
-        return x + label.CalcSize( new GUIContent( text ) ).x;
+        return x + label.CalcSize( new GUIContent( text ) ).x / scale;
     }
+
+    // from the 1080p layout to the screen
+    Rect Scaled( Rect at ) => new( at.x * scale, at.y * scale, at.width * scale, at.height * scale );
+
+    int FontSize( int size ) => Mathf.Max( 1, Mathf.RoundToInt( size * scale ) );
 
     void Text( Rect at, string text, Color color, int size, FontStyle style, TextAnchor anchor = TextAnchor.UpperLeft )
     {
-        label.fontSize = size;
+        label.fontSize = FontSize( size );
         label.fontStyle = style;
         label.alignment = anchor;
         if( mode == Mode.Clear )
@@ -214,17 +218,17 @@ internal sealed class HealthMetricsPanelView
             label.normal.textColor = SHADOW;
             for( int dx = -1; dx <= 1; dx++ )
                 for( int dy = -1; dy <= 1; dy++ )
-                    if( dx != 0 || dy != 0 ) GUI.Label( new Rect( at.x + dx, at.y + dy, at.width, at.height ), text, label );
+                    if( dx != 0 || dy != 0 ) GUI.Label( Scaled( new Rect( at.x + dx, at.y + dy, at.width, at.height ) ), text, label );
         }
         label.normal.textColor = color;
-        GUI.Label( at, text, label );
+        GUI.Label( Scaled( at ), text, label );
     }
 
     // see-through, the rows, bars and graph fade with the panel (kept: the panel and its stripe, already set)
     void Fill( Rect at, Color color, float radius = 0, bool kept = false )
     {
         if( mode == Mode.Clear && !kept ) color.a *= CLEAR_FILL_SCALE;
-        GUI.DrawTexture( at, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, color, 0, radius );
+        GUI.DrawTexture( Scaled( at ), Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, color, 0, radius * scale );
     }
 
     // a frame: good inside the target budget, warning inside the minimum, bad beyond

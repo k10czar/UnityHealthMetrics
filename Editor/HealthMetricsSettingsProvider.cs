@@ -32,8 +32,13 @@ static class HealthMetricsSettingsProvider
         EditorGUI.BeginChangeCheck();
 
         Header( "Appearance" );
-        s.background = Color( "Background", s.background );
-        s.seeThroughOpacity = EditorGUILayout.Slider( "See-through opacity", s.seeThroughOpacity, 0, 1 );
+        // the preview shows the mode the touched value belongs to
+        var background = Color( "Background", s.background );
+        if( background != s.background ) seeThrough = false;
+        s.background = background;
+        var opacity = EditorGUILayout.Slider( "See-through opacity", s.seeThroughOpacity, 0, 1 );
+        if( opacity != s.seeThroughOpacity ) seeThrough = true;
+        s.seeThroughOpacity = opacity;
         s.scale = EditorGUILayout.Slider( new GUIContent( "Scale", "On top of the scaling with the screen's height" ), s.scale, .5f, 2 );
         s.title = Color( "Title", s.title );
         s.accent = Color( "Accent stripe", s.accent );
@@ -77,14 +82,15 @@ static class HealthMetricsSettingsProvider
 
     static Color Color( string label, Color value ) => EditorGUILayout.ColorField( label, value );
 
-    // at 100%: the scale setting is not applied here
+    // as on a 1080p screen
     static void Preview( HealthMetricsSettings settings )
     {
         Header( "Preview (made-up numbers)" );
-        seeThrough = EditorGUILayout.Toggle( "See-through", seeThrough );
+        seeThrough = GUILayout.Toolbar( seeThrough ? 1 : 0, new[] { "Solid", "See-through" }, GUILayout.Width( 240 ) ) == 1;
         view ??= new HealthMetricsPanelView();
         mock ??= HealthMetricsScreenshot.Mock();
-        var at = GUILayoutUtility.GetRect( 580, 40 + HealthMetricsPanelView.Height( mock.rows.Count ), GUILayout.ExpandWidth( false ) );
+        var scale = settings.scale;
+        var at = GUILayoutUtility.GetRect( 580 * scale, ( 40 + HealthMetricsPanelView.Height( mock.rows.Count ) ) * scale, GUILayout.ExpandWidth( false ) );
         if( Event.current.type != EventType.Repaint ) return;
         GUI.BeginGroup( at );
         // stripes of a bright "game" behind, to judge the see-through mode
@@ -92,8 +98,11 @@ static class HealthMetricsSettingsProvider
             EditorGUI.DrawRect( new Rect( i * 58, 0, 58, at.height ), i % 2 == 0 ? new UnityEngine.Color( .28f, .45f, .30f ) : new UnityEngine.Color( .55f, .52f, .42f ) );
         var culture = CultureInfo.CurrentCulture;
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-        try { view.Draw( mock, settings, seeThrough ? Mode.Clear : Mode.Solid, true, 1 ); }
-        finally { CultureInfo.CurrentCulture = culture; }
-        GUI.EndGroup();
+        try { view.Draw( mock, settings, seeThrough ? Mode.Clear : Mode.Solid, true, scale ); }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+            GUI.EndGroup();
+        }
     }
 }
