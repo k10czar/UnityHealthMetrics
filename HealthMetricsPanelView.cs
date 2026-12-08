@@ -165,10 +165,15 @@ internal sealed class HealthMetricsPanelView
 
         // keys
         y += 10;
+        // the device used last, and its way: one button cycling, or show / hide and the parts
         var keyX = Key( x, y, padHints ? settings.PanelChordName : settings.panelKey.ToString() );
-        keyX = Hint( keyX, y, "hide" );
-        keyX = Key( keyX + 12, y, padHints ? settings.DetailsChordName : settings.detailsKey.ToString() );
-        Hint( keyX, y, details ? "hide parts" : "show parts" );
+        if( padHints ? settings.PadHasParts : settings.KeysHaveParts )
+        {
+            keyX = Hint( keyX, y, "hide" );
+            keyX = Key( keyX + 12, y, padHints ? settings.DetailsChordName : settings.detailsKey.ToString() );
+            Hint( keyX, y, details ? "hide parts" : "show parts" );
+        }
+        else Hint( keyX, y, details ? "hide" : "show parts" );
         Text( new Rect( x, y + 2, w, 18 ), "ms per frame, averaged", settings.muted, 11, FontStyle.Italic, TextAnchor.UpperRight );
     }
 

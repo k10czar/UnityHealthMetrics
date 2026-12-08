@@ -174,8 +174,19 @@ static class HealthMetricsSettingsProvider
         s.systemBadMs = Mathf.Max( s.systemWarningMs, EditorGUILayout.DelayedFloatField( new GUIContent( "System bad (ms)", "One system's cost per frame" ), s.systemBadMs ) );
 
         Header( "⌨️ Keys" );
-        s.panelKey = (KeyCode)EditorGUILayout.EnumPopup( "Show the panel", s.panelKey );
-        s.detailsKey = (KeyCode)EditorGUILayout.EnumPopup( "Show the parts", s.detailsKey );
+        var keysParts = s.KeysHaveParts;
+        EditorGUILayout.BeginHorizontal();
+        s.panelKey = (KeyCode)EditorGUILayout.EnumPopup( PanelLabel( keysParts ), s.panelKey );
+        if( !keysParts && SmallButton( ADD_PARTS ) ) s.detailsKey = KeyCode.F4;
+        EditorGUILayout.EndHorizontal();
+        if( keysParts )
+        {
+            EditorGUILayout.BeginHorizontal();
+            s.detailsKey = (KeyCode)EditorGUILayout.EnumPopup( PARTS_LABEL, s.detailsKey );
+            if( SmallButton( REMOVE_PARTS ) ) s.detailsKey = KeyCode.None;
+            EditorGUILayout.EndHorizontal();
+        }
+        Note( WayNote( keysParts ) );
 
         Pad( s );
 
@@ -218,7 +229,7 @@ static class HealthMetricsSettingsProvider
     static void Pad( HealthMetricsSettings s )
     {
         Header( "🎮 Pad" );
-        EditorGUILayout.LabelField( "Hold every button of a chord; it fires when the last one goes down. The parts' chord is read only while the panel shows. The panel's hints show the pad's chords once a pad button was the last thing pressed. Xbox names: on PlayStation A is Cross, Y Triangle, LB L1, View Share, Menu Options.", EditorStyles.wordWrappedMiniLabel );
+        EditorGUILayout.LabelField( "Hold every button of a chord; it fires when the last one goes down. The panel's hints show the pad's chords once a pad button was the last thing pressed. Xbox names: on PlayStation A is Cross, Y Triangle, LB L1, View Share, Menu Options.", EditorStyles.wordWrappedMiniLabel );
 
         var inputSystem = HealthMetricsSettings.InputSystemOn;
         var inputManager = HealthMetricsSettings.InputManagerOn;
@@ -229,8 +240,15 @@ static class HealthMetricsSettingsProvider
         SubHeader( "Input System" );
         using( new EditorGUI.DisabledScope( !s.ReadsInputSystem ) )
         {
-            s.panelPad = PadChord( "Show the panel", s.panelPad );
-            s.detailsPad = PadChord( "Show the parts", s.detailsPad );
+            var parts = HealthMetricsSettings.Bound( s.detailsPad );
+            s.panelPad = PadChord( PanelLabel( parts ), s.panelPad, parts ? null : ADD_PARTS, out var add );
+            if( add ) s.detailsPad = new[] { "Select" };
+            if( parts )
+            {
+                s.detailsPad = PadChord( PARTS_LABEL, s.detailsPad, REMOVE_PARTS, out var remove );
+                if( remove ) s.detailsPad = new string[0];
+            }
+            Note( WayNote( parts ) );
         }
         if( !inputSystem ) Note( "Works once the Input System package is installed and Player Settings → Active Input Handling includes it." );
         else if( !s.ReadsInputSystem ) Note( "Not used: the panel reads the Input Manager (Read from, above)." );
@@ -238,18 +256,40 @@ static class HealthMetricsSettingsProvider
         SubHeader( "Input Manager (old)" );
         using( new EditorGUI.DisabledScope( !s.ReadsInputManager ) )
         {
-            s.panelJoystick = JoystickChord( "Show the panel", s.panelJoystick );
-            s.detailsJoystick = JoystickChord( "Show the parts", s.detailsJoystick );
+            var parts = HealthMetricsSettings.Bound( s.detailsJoystick );
+            s.panelJoystick = JoystickChord( PanelLabel( parts ), s.panelJoystick, parts ? null : ADD_PARTS, out var add );
+            if( add ) s.detailsJoystick = new[] { KeyCode.JoystickButton6 };
+            if( parts )
+            {
+                s.detailsJoystick = JoystickChord( PARTS_LABEL, s.detailsJoystick, REMOVE_PARTS, out var remove );
+                if( remove ) s.detailsJoystick = new KeyCode[0];
+            }
+            Note( WayNote( parts ) );
         }
         if( !inputManager ) Note( "Works once Player Settings → Active Input Handling includes the Input Manager (old)." );
         else if( !s.ReadsInputManager ) Note( "Not used: the panel reads the Input System (Read from, above)." );
         else Note( "Button numbers change with the platform: the names beside them are Windows' (XInput)." );
     }
 
-    static string[] PadChord( string label, string[] chord )
+    // the panel's button cycles alone; a parts button, added with +, makes it show and hide
+    static readonly GUIContent ADD_PARTS = new( "+", "Add a parts button: this one then shows and hides the panel, the new one shows its parts while it shows" );
+    static readonly GUIContent REMOVE_PARTS = new( "−", "Remove the parts button: the panel's button then cycles hidden → panel → panel with its parts → hidden" );
+    static readonly GUIContent PARTS_LABEL = new( "Parts (while shown)", "Shows and hides the probes' parts; read only while the panel shows" );
+
+    static GUIContent PanelLabel( bool hasParts ) => hasParts
+        ? new GUIContent( "Show / hide", "Shows and hides the panel" )
+        : new GUIContent( "🔁 Cycle", "Hidden → panel → panel with its parts → hidden" );
+
+    static string WayNote( bool hasParts ) => hasParts
+        ? "Two buttons: the first shows and hides the panel, the second shows its parts while it shows (− for one button)."
+        : "One button cycles: hidden → panel → panel with its parts → hidden (+ for a parts button).";
+
+    static bool SmallButton( GUIContent content ) => GUILayout.Button( content, EditorStyles.miniButton, GUILayout.Width( 22 ) );
+
+    static string[] PadChord( GUIContent label, string[] chord, GUIContent button, out bool clicked )
     {
         var slots = Slots( chord, "" );
-        ChordRow( label, i =>
+        clicked = ChordRow( label, button, i =>
         {
             var at = Mathf.Max( 0, System.Array.IndexOf( PAD_BUTTONS, slots[i] ) );
             slots[i] = PAD_BUTTONS[EditorGUILayout.Popup( at, PAD_LABELS, GUILayout.MinWidth( 40 ) )];
@@ -257,10 +297,10 @@ static class HealthMetricsSettingsProvider
         return slots;
     }
 
-    static KeyCode[] JoystickChord( string label, KeyCode[] chord )
+    static KeyCode[] JoystickChord( GUIContent label, KeyCode[] chord, GUIContent button, out bool clicked )
     {
         var slots = Slots( chord, KeyCode.None );
-        ChordRow( label, i =>
+        clicked = ChordRow( label, button, i =>
         {
             var button = slots[i] - KeyCode.JoystickButton0;
             var at = button >= 0 && button < JOYSTICK_BUTTONS ? button + 1 : 0;
@@ -277,12 +317,14 @@ static class HealthMetricsSettingsProvider
         return slots;
     }
 
-    static void ChordRow( string label, System.Action<int> slot )
+    static bool ChordRow( GUIContent label, GUIContent button, System.Action<int> slot )
     {
         EditorGUILayout.BeginHorizontal();
         EditorGUILayout.PrefixLabel( label );
         for( int i = 0; i < CHORD_SLOTS; i++ ) slot( i );
+        var clicked = button != null && SmallButton( button );
         EditorGUILayout.EndHorizontal();
+        return clicked;
     }
 
     static void SubHeader( string title )

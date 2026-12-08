@@ -34,7 +34,9 @@ internal sealed class HealthMetricsSettings
     public float systemWarningMs = .5f;
     public float systemBadMs = 2;
 
-    // keys
+    // keys. Each input (the keyboard, the pad) has the panel's button and, if the project adds one, the parts' button.
+    // With both, the first shows and hides the panel and the second shows the parts while it shows; with the panel's
+    // alone, it cycles hidden → panel → panel with its parts → hidden. None (or an empty chord) is no parts button.
     public KeyCode panelKey = KeyCode.F3;
     public KeyCode detailsKey = KeyCode.F4;
 
@@ -44,12 +46,19 @@ internal sealed class HealthMetricsSettings
     public InputSource inputSource = InputSource.InputSystem;
     // Input System: GamepadButton names, the same on every platform; empty for none
     public string[] panelPad = { "LeftStick", "RightStick" };
-    // read only while the panel shows, so one button is enough
-    public string[] detailsPad = { "Select" };
+    public string[] detailsPad = { };
     // old input manager: joystick buttons, whose numbers change with the platform (these are Windows' XInput:
     // 6 View, 8 L3, 9 R3); None for none
     public KeyCode[] panelJoystick = { KeyCode.JoystickButton8, KeyCode.JoystickButton9 };
-    public KeyCode[] detailsJoystick = { KeyCode.JoystickButton6 };
+    public KeyCode[] detailsJoystick = { };
+
+    /// <summary>The keyboard has a parts key: its panel key shows and hides instead of cycling.</summary>
+    public bool KeysHaveParts => detailsKey != KeyCode.None;
+    /// <summary>The pad, on the input that is read, has a parts chord: its panel chord shows and hides instead of cycling.</summary>
+    public bool PadHasParts => ReadsInputSystem ? Bound( detailsPad ) : Bound( detailsJoystick );
+
+    public static bool Bound( string[] chord ) => chord != null && Array.Exists( chord, b => !string.IsNullOrEmpty( b ) );
+    public static bool Bound( KeyCode[] chord ) => chord != null && Array.Exists( chord, c => c != KeyCode.None );
 
     /// <summary>Input System's GamepadButton names, and their Xbox names, short to fit the panel's hints.</summary>
     public static readonly string[] PAD_BUTTONS =

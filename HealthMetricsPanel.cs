@@ -9,8 +9,8 @@ using UnityEngine.InputSystem;
 /// <summary>
 /// Health metrics' on-screen panel (HealthMetrics installs it). The panel key (F3) shows and hides it, as see-through as
 /// the project's settings make it (one opacity for the game: a racer keeps the track visible, a first-person game may
-/// want it solid); the details key (F4) adds the probes' parts. Each also has a pad chord (L3 + R3, and View, read only
-/// while the panel shows, by default); the hints name the keys or the chords, whichever was used last. Read from the
+/// want it solid); the details key (F4) adds the probes' parts while it shows. The pad's chord (L3 + R3) has no
+/// parts chord by default, so it cycles hidden → panel → panel with its parts → hidden; each input can have either; the hints name the keys or the chords, whichever was used last. Read from the
 /// input the project uses (HealthMetricsSettings). The probes show heaviest first.
 /// It samples every frame for the report even while hidden. HealthMetricsPanelView draws it.
 /// </summary>
@@ -33,10 +33,13 @@ public class HealthMetricsPanel : MonoBehaviour
     void Update()
     {
         var settings = HealthMetricsSettings.Current;
-        if( Pressed( settings, settings.panelKey ) || Chord( settings, settings.panelPad, settings.panelJoystick ) ) visible = !visible;
+        // each input on its own: with a parts button its panel button shows and hides, without one it cycles
+        if( Pressed( settings, settings.panelKey ) ) PanelButton( settings.KeysHaveParts );
+        if( Chord( settings, settings.panelPad, settings.panelJoystick ) ) PanelButton( settings.PadHasParts );
         if( !visible ) return;
-        // the parts only while the panel shows: their chord can then be one button that the game also uses
-        if( Pressed( settings, settings.detailsKey ) || Chord( settings, settings.detailsPad, settings.detailsJoystick ) ) details = !details;
+        // the parts only while the panel shows: their button can then be one that the game also uses
+        if( ( settings.KeysHaveParts && Pressed( settings, settings.detailsKey ) ) ||
+            ( settings.PadHasParts && Chord( settings, settings.detailsPad, settings.detailsJoystick ) ) ) details = !details;
         TrackDevice( settings );
 
         // the numbers on top change twice a second, readable rather than flickering
@@ -94,6 +97,15 @@ public class HealthMetricsPanel : MonoBehaviour
         if( settings.ReadsInputManager ) return Input.GetKeyDown( code );
 #endif
         return false;
+    }
+
+    void PanelButton( bool hasParts )
+    {
+        if( hasParts ) visible = !visible;
+        // hidden → panel → panel with its parts → hidden
+        else if( !visible ) { visible = true; details = false; }
+        else if( !details ) details = true;
+        else { visible = false; details = false; }
     }
 
     // the hints follow the last thing pressed: a key (or the mouse) or a pad button
