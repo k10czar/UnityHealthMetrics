@@ -61,6 +61,10 @@ public class HealthMetricsPanel : MonoBehaviour
         data.worstMs = HealthMetrics.WorstMs;
         data.history = HealthMetrics.FrameHistory;
         data.cursor = HealthMetrics.FrameCursor;
+        data.timingAvailable = HealthMetrics.FrameTimingAvailable;
+        data.cpuMain = HealthMetrics.CpuMain.SmoothMs; data.cpuMainPeak = HealthMetrics.CpuMain.PeakMs;
+        data.cpuRender = HealthMetrics.CpuRender.SmoothMs; data.cpuRenderPeak = HealthMetrics.CpuRender.PeakMs;
+        data.gpu = HealthMetrics.Gpu.SmoothMs; data.gpuPeak = HealthMetrics.Gpu.PeakMs;
 
         GatherRows();
         var frame = Time.frameCount;

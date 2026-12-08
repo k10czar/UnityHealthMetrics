@@ -6,10 +6,10 @@ How your game runs on a player's machine: an in-game panel and a text report, in
 
 ## What it does
 
-- **Panel.** `F3` cycles hidden, see-through and solid; `F4` shows the parts of each probe (both keys can be changed). FPS, frame time, memory, hitches, the last 240 frames against the target and minimum FPS budgets (60 and 30 by default), and each system's cost, heaviest first.
+- **Panel.** `F3` cycles hidden, see-through and solid; `F4` shows the parts of each probe (both keys can be changed). FPS, frame time, CPU main thread, CPU render thread and GPU time (smoothed, with the peak of the last seconds, graded against the same budgets), memory, hitches, the last 240 frames against the target and minimum FPS budgets (60 and 30 by default), and each system's cost, heaviest first.
 - **Probes.** One per system, around its per-frame work. Every instance adds into the same probe, and a probe can be a part of another.
 - **Events.** One-off timings such as loads and saves.
-- **Report.** When the game closes, `health-metrics_<date>.txt` is written beside `Player.log`: the build, the machine, frame times, the hitches with their scene, GC and GPU time, every probe and every event. Ask a tester for that file.
+- **Report.** When the game closes, `health-metrics_<date>.txt` is written beside `Player.log`: the build, the machine, frame times, the hitches with their scene, GC and GPU time, the session's average and worst CPU and GPU time, every probe and every event. Ask a tester for that file.
 - **Costs nothing when off.** Without the `HEALTH_METRICS` define the calls are removed by the compiler, arguments included.
 
 <br clear="right">
@@ -18,7 +18,7 @@ How your game runs on a player's machine: an in-game panel and a text report, in
 
 - Unity 6 or newer.
 - No dependency. With the Input System package, `F3`/`F4` are read through it; without it, through the old input manager.
-- GPU times need Windows and **Frame Timing Stats** on in Player Settings.
+- CPU and GPU frame times come from Unity's `FrameTimingManager`. The editor and development builds always have it; a release player needs **Player Settings → Other → Frame Timing Stats** on, else the panel shows `n/a`. In the Editor, a build with `HEALTH_METRICS` turns it on for the length of that build and restores your setting afterwards (`HealthMetricsBuildSettings`), so only the builds that measure pay for it. GPU time arrives a few frames late and some platforms or graphics APIs do not report it (the panel shows `–` until a reading comes). Matching a GPU time to a slow frame in the report needs Windows.
 
 ## Install
 

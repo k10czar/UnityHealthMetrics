@@ -205,7 +205,7 @@ public static class HealthMetrics
     static readonly Dictionary<string, List<SlowFrame>> slowByScene = new();
     static readonly SlowFrame[] awaitingGpu = new SlowFrame[32];
     static readonly FrameTiming[] timings = new FrameTiming[8];
-    static bool gpuTiming;
+    static bool frameTiming, gpuTiming;
     static int sampledFrame = -1, fixedSteps;
     static Scene sampledScene;
     static string sceneName;
@@ -219,6 +219,52 @@ public static class HealthMetrics
     static extern bool QueryPerformanceCounter( out long value );
 #endif
 
+    /// <summary>One measure of the frame timing (ms): smoothed like a probe, a peak of the last seconds, and the session's average and worst.</summary>
+    internal sealed class TimeStat
+    {
+        const double SMOOTHING = .05;
+        const float PEAK_WINDOW = 3;
+
+        double windowPeak, total;
+        float windowEnd;
+        int samples;
+
+        internal double SmoothMs { get; private set; }
+        internal double PeakMs { get; private set; }
+        internal double WorstMs { get; private set; }
+        internal double AverageMs => samples > 0 ? total / samples : 0;
+        internal bool Seen => samples > 0;
+
+        // zero or less is no reading (the GPU's arrives a few frames late)
+        internal void Add( double ms )
+        {
+            if( ms <= 0 ) return;
+            samples++;
+            total += ms;
+            if( ms > WorstMs ) WorstMs = ms;
+            SmoothMs = SmoothMs <= 0 ? ms : SmoothMs + ( ms - SmoothMs ) * SMOOTHING;
+            if( ms > windowPeak ) windowPeak = ms;
+            var now = Time.realtimeSinceStartup;
+            if( now >= windowEnd || windowPeak > PeakMs )
+            {
+                PeakMs = windowPeak;
+                if( now >= windowEnd ) { windowPeak = 0; windowEnd = now + PEAK_WINDOW; }
+            }
+        }
+
+        internal void Reset()
+        {
+            windowPeak = total = 0;
+            windowEnd = 0;
+            samples = 0;
+            SmoothMs = PeakMs = WorstMs = 0;
+        }
+    }
+
+    /// <summary>Whether Unity reports frame timings here: always in the editor and development builds, else with Player Settings → Frame Timing Stats.</summary>
+    internal static bool FrameTimingAvailable => frameTiming;
+    internal static readonly TimeStat CpuMain = new(), CpuRender = new(), Gpu = new();
+
     sealed class SlowFrame
     {
         public int number, steps;
@@ -226,7 +272,7 @@ public static class HealthMetrics
         public float time, ms;
         public long bytes, heapDelta, earliestTick, latestTick;
         public int collections;
-        public double gpuMs;
+        public double gpuMs, cpuMainMs, cpuRenderMs;
         readonly (Probe probe, double ms)[] top = new (Probe, double)[3];
 
         public void Rank( Probe probe )
@@ -254,8 +300,9 @@ public static class HealthMetrics
         public void Append( StringBuilder sb )
         {
             var gpu = gpuMs > 0 ? gpuMs.ToString( "F2" ) : "n/a";
+            var cpu = cpuMainMs > 0 ? $"{cpuMainMs:F2}/{( cpuRenderMs > 0 ? cpuRenderMs.ToString( "F2" ) : "n/a" )}" : "n/a";
             string allocation = bytes >= 0 ? $"GCAlloc={bytes} B" : "GCAlloc=n/a";
-            sb.Append( $"  #{number} {time:F2}s  {scene}  {ms:F2} ms  fixed={steps}  {allocation}  heapDelta={heapDelta} B  gen0GC={collections}  GPU={gpu} ms" );
+            sb.Append( $"  #{number} {time:F2}s  {scene}  {ms:F2} ms  fixed={steps}  {allocation}  heapDelta={heapDelta} B  gen0GC={collections}  GPU={gpu} ms  CPU main/render={cpu} ms" );
             for( int i = 0; i < top.Length && top[i].probe != null; i++ )
             {
                 sb.Append( $"  {top[i].probe.Name} {top[i].ms:F2} ms" );
@@ -285,6 +332,9 @@ public static class HealthMetrics
         sessionFrames = overTarget = overMinimum = sessionHitches = 0;
         HealthMetricsSettings.Reload();
         sessionMs = worstMs = 0;
+        CpuMain.Reset();
+        CpuRender.Reset();
+        Gpu.Reset();
         stampedLabel = null;
         System.Array.Clear( FrameHistory, 0, HISTORY );
         FrameCursor = 0;
@@ -310,8 +360,10 @@ public static class HealthMetrics
             UnityEngine.LowLevel.PlayerLoop.SetPlayerLoop( loop );
             break;
         }
+        frameTiming = FrameTimingManager.IsFeatureEnabled();
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
-        gpuTiming = FrameTimingManager.IsFeatureEnabled() && FrameTimingManager.GetCpuTimerFrequency() > 0;
+        // matching a timing to a slow frame needs the Windows performance counter
+        gpuTiming = frameTiming && FrameTimingManager.GetCpuTimerFrequency() > 0;
 #endif
         gcAlloc = Unity.Profiling.ProfilerRecorder.StartNew( Unity.Profiling.ProfilerCategory.Memory, "GC Allocated In Frame" );
         Application.quitting -= WriteReport;
@@ -343,24 +395,38 @@ public static class HealthMetrics
             sampledScene = scene;
             sceneName = scene.name ?? "(no active scene)";
         }
-        if( gpuTiming ) ReadGpuTimings();
+        if( frameTiming ) ReadFrameTimings();
         heapUsed = heap;
         collections = gc;
     }
 
-    static void ReadGpuTimings()
+    // Newest timing first. The GPU's time arrives a few frames late (zero until then), so each measure reads the newest timing that has it.
+    static void ReadFrameTimings()
     {
         FrameTimingManager.CaptureFrameTimings();
         uint count = FrameTimingManager.GetLatestTimings( (uint)timings.Length, timings );
+        double cpuMain = 0, cpuRender = 0, gpu = 0;
         for( int i = 0; i < count; i++ )
         {
             var timing = timings[i];
-            if( timing.gpuFrameTime <= 0 ) continue;
+            if( cpuMain <= 0 ) cpuMain = timing.cpuMainThreadFrameTime;
+            if( cpuRender <= 0 ) cpuRender = timing.cpuRenderThreadFrameTime;
+            if( gpu <= 0 ) gpu = timing.gpuFrameTime;
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+            if( !gpuTiming ) continue;
             long start = (long)timing.frameStartTimestamp;
             foreach( var frame in awaitingGpu )
-                if( frame != null && start > frame.earliestTick && start <= frame.latestTick )
-                    frame.gpuMs = timing.gpuFrameTime;
+            {
+                if( frame == null || start <= frame.earliestTick || start > frame.latestTick ) continue;
+                if( timing.gpuFrameTime > 0 ) frame.gpuMs = timing.gpuFrameTime;
+                if( timing.cpuMainThreadFrameTime > 0 ) frame.cpuMainMs = timing.cpuMainThreadFrameTime;
+                if( timing.cpuRenderThreadFrameTime > 0 ) frame.cpuRenderMs = timing.cpuRenderThreadFrameTime;
+            }
+#endif
         }
+        CpuMain.Add( cpuMain );
+        CpuRender.Add( cpuRender );
+        Gpu.Add( gpu );
     }
 
     static void RecordFrame( long bytes, long heapDelta, int collections )
@@ -408,11 +474,19 @@ public static class HealthMetrics
             sb.AppendLine( $"Machine: {SystemInfo.processorType} ({SystemInfo.processorCount} threads), {SystemInfo.systemMemorySize} MB, {SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsMemorySize} MB, {SystemInfo.graphicsDeviceType}), {SystemInfo.operatingSystem}" );
             sb.AppendLine( $"Screen: {Screen.width}x{Screen.height} @ {Screen.currentResolution.refreshRateRatio.value:N0} Hz, vSync {QualitySettings.vSyncCount}, quality {QualitySettings.names[QualitySettings.GetQualityLevel()]}" );
             sb.AppendLine();
-            sb.AppendLine( $"Frame timing capture: {( gpuTiming ? "enabled" : "unavailable" )}, target FPS at quit: {Application.targetFrameRate}" );
+            sb.AppendLine( $"Frame timing capture: {( frameTiming ? "enabled" : "unavailable" )}, slow-frame GPU matching: {( gpuTiming ? "on" : "off" )}, target FPS at quit: {Application.targetFrameRate}" );
             sb.AppendLine( "== Frames" );
             var avg = sessionMs / Mathf.Max( 1, sessionFrames );
             sb.AppendLine( $"{sessionFrames} frames, average {avg:F2} ms ({1000 / Mathf.Max( .001f, (float)avg ):N0} fps), worst {worstMs:F1} ms" );
             var settings = HealthMetricsSettings.Current;
+            if( frameTiming )
+            {
+                void Line( string name, TimeStat stat ) => sb.AppendLine( stat.Seen ? $"{name}: average {stat.AverageMs:F2} ms, worst {stat.WorstMs:F1} ms" : $"{name}: no reading" );
+                Line( "CPU main thread", CpuMain );
+                Line( "CPU render thread", CpuRender );
+                Line( "GPU", Gpu );
+            }
+            else sb.AppendLine( "CPU/GPU frame time: unavailable (turn on Player Settings → Other → Frame Timing Stats)" );
             sb.AppendLine( $"Over {settings.TargetMs:F1} ms: {overTarget} ({100f * overTarget / Mathf.Max( 1, sessionFrames ):F1}%), over {settings.MinimumMs:F1} ms: {overMinimum} ({100f * overMinimum / Mathf.Max( 1, sessionFrames ):F1}%)" );
             sb.AppendLine( $"Hitches over {settings.hitchMs} ms: {sessionHitches} (the first {MAX_HITCHES} listed)" );
             foreach( var frame in hitches ) frame.Append( sb );

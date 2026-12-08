@@ -21,6 +21,10 @@ internal sealed class HealthMetricsSnapshot
     public float[] history;         // frame times (ms), oldest first from cursor
     public int cursor;
     public readonly List<Row> rows = new();
+
+    // CPU and GPU frame time (ms), smoothed and the peak of the last seconds; zero is no reading yet
+    public bool timingAvailable;
+    public double cpuMain, cpuMainPeak, cpuRender, cpuRenderPeak, gpu, gpuPeak;
 }
 
 /// <summary>
@@ -47,7 +51,7 @@ internal sealed class HealthMetricsPanelView
     GUIStyle label;
 
     /// <summary>The 1080p layout's height for that many rows, without the margin around the panel.</summary>
-    internal static float Height( int rows ) => PAD + 26 + 64 + 104 + 24 + rows * ROW_HEIGHT + 34 + PAD;
+    internal static float Height( int rows ) => PAD + 26 + 64 + 64 + 104 + 24 + rows * ROW_HEIGHT + 34 + PAD;
 
     /// <summary>Draws the panel at the top left of the current GUI space, scaled by that factor.</summary>
     internal void Draw( HealthMetricsSnapshot data, HealthMetricsSettings settings, Mode mode, bool details, float scale )
@@ -87,6 +91,22 @@ internal sealed class HealthMetricsPanelView
         Stat( new Rect( cx + column, y, column, 50 ), "MEMORY", Bytes( data.used ), $"mono {Bytes( data.mono )} · of {Bytes( data.reserved )}", settings.text );
         var hitches = data.hitches;
         Stat( new Rect( cx + column * 2, y, column, 50 ), "HITCHES", hitches.ToString(), $"worst {data.worstMs:F0} ms", hitches > 0 ? settings.warning : settings.text );
+        y += 64;
+
+        // where the frame goes: the CPU's main and render threads and the GPU, against the same budgets
+        column = w / 3;
+        if( data.timingAvailable )
+        {
+            TimingStat( new Rect( x, y, column, 50 ), "CPU MAIN", data.cpuMain, data.cpuMainPeak );
+            TimingStat( new Rect( x + column, y, column, 50 ), "CPU RENDER", data.cpuRender, data.cpuRenderPeak );
+            TimingStat( new Rect( x + column * 2, y, column, 50 ), "GPU", data.gpu, data.gpuPeak );
+        }
+        else
+        {
+            Stat( new Rect( x, y, column, 50 ), "CPU MAIN", "n/a", "no frame timing", settings.muted );
+            Stat( new Rect( x + column, y, column, 50 ), "CPU RENDER", "n/a", "enable Frame Timing Stats", settings.muted );
+            Stat( new Rect( x + column * 2, y, column, 50 ), "GPU", "n/a", "in Player Settings", settings.muted );
+        }
         y += 64;
 
         // the last frames against the target and minimum budgets; the graph's top is half again the minimum's
@@ -151,6 +171,12 @@ internal sealed class HealthMetricsPanelView
         Text( new Rect( at.x, at.y, at.width, 14 ), title, settings.muted, 10, FontStyle.Bold );
         Text( new Rect( at.x, at.y + 13, at.width, 22 ), value, color, 17, FontStyle.Bold );
         Text( new Rect( at.x, at.y + 36, at.width, 14 ), note, settings.muted, 10, FontStyle.Normal );
+    }
+
+    void TimingStat( Rect at, string title, double ms, double peak )
+    {
+        if( ms <= 0 ) Stat( at, title, "–", "no reading yet", settings.muted );
+        else Stat( at, title, $"{ms:F1} ms", $"peak {peak:F1} ms", Grade( (float)peak ) );
     }
 
     void Budget( Rect graph, float graphMax, float ms, int fps )

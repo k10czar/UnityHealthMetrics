@@ -66,6 +66,8 @@ public sealed class HealthMetricsScreenshot : EditorWindow
             used = 1310L << 20, mono = 214L << 20, reserved = 1740L << 20,
             hitches = 2, worstMs = 64,
             history = new float[240],
+            timingAvailable = true,
+            cpuMain = 5.1, cpuMainPeak = 9.8, cpuRender = 2.4, cpuRenderPeak = 4.1, gpu = 7.9, gpuPeak = 12.6,
         };
         var random = new System.Random( 7 );
         for( int i = 0; i < data.history.Length; i++ ) data.history[i] = 7.2f + (float)random.NextDouble() * 3;
