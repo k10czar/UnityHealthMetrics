@@ -2,6 +2,8 @@
 
 How your game runs on a player's machine: an in-game panel and a text report, in builds you choose. Every other build carries none of it.
 
+[![Download the latest release](https://img.shields.io/github/v/release/k10czar/UnityHealthMetrics?style=for-the-badge&label=%E2%AC%87%20Download&color=2ea44f)](https://github.com/k10czar/UnityHealthMetrics/releases/latest)
+
 <a href="Documentation~/health-metrics-panel.png"><img src="Documentation~/health-metrics-panel.png" align="right" width="360" alt="The Health Metrics panel over a made-up game: FPS, frame time, memory, hitches, a graph of the last frames and the cost of each system"></a>
 
 ## What it does
