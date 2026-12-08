@@ -34,10 +34,10 @@ internal sealed class HealthMetricsSnapshot
 /// </summary>
 internal sealed class HealthMetricsPanelView
 {
-    internal enum Mode { Hidden, Clear, Solid }
-
-    // see-through, the game shows behind the panel; the text keeps a dark outline to stay readable
+    // the more the game shows through the panel, the fainter its rows, bars and graph, and the darker the text's
+    // outline that keeps it readable; none of it on an opaque panel
     const float CLEAR_FILL_SCALE = .6f;
+    const float OUTLINE_FROM = .95f, OUTLINE_FULL = .5f;
     static readonly Color SHADOW = new( 0, 0, 0, .85f );
     static readonly Color ROW = new( 1, 1, 1, .04f );
     static readonly Color LINE = new( 1, 1, 1, .08f );
@@ -49,8 +49,9 @@ internal sealed class HealthMetricsPanelView
     /// <summary>The hints name the pad's chords instead of the keys (the last input used was a pad).</summary>
     internal bool padHints;
 
-    Mode mode;
     HealthMetricsSettings settings;
+    float fillScale;
+    Color outline;
     GUIStyle label;
     // applied to each rect and font here: scaling with GUI.matrix also scales the clipping of what holds the panel
     float scale;
@@ -59,10 +60,13 @@ internal sealed class HealthMetricsPanelView
     internal static float Height( int rows ) => PAD + 26 + 64 + 64 + 104 + 24 + rows * ROW_HEIGHT + 34 + PAD;
 
     /// <summary>Draws the panel at the top left of the current GUI space, scaled by that factor.</summary>
-    internal void Draw( HealthMetricsSnapshot data, HealthMetricsSettings settings, Mode mode, bool details, float scale )
+    internal void Draw( HealthMetricsSnapshot data, HealthMetricsSettings settings, bool details, float scale )
     {
-        this.mode = mode;
         this.settings = settings;
+        var opacity = Mathf.Clamp01( settings.opacity );
+        fillScale = Mathf.Lerp( CLEAR_FILL_SCALE, 1, opacity );
+        outline = SHADOW;
+        outline.a *= Mathf.InverseLerp( OUTLINE_FROM, OUTLINE_FULL, opacity );
         var rows = data.rows;
         label ??= new GUIStyle( GUI.skin.label ) { richText = false, wordWrap = false, clipping = TextClipping.Clip, padding = new RectOffset() };
 
@@ -70,7 +74,7 @@ internal sealed class HealthMetricsPanelView
 
         var panel = new Rect( 20, 20, WIDTH, Height( rows.Count ) );
         var panelColor = settings.background;
-        if( mode == Mode.Clear ) panelColor.a = settings.seeThroughOpacity;
+        panelColor.a = opacity;
         Fill( panel, panelColor, 10, kept: true );
         Fill( new Rect( panel.x, panel.y + 10, 3, panel.height - 20 ), settings.accent, 1.5f, kept: true );
 
@@ -162,7 +166,7 @@ internal sealed class HealthMetricsPanelView
         // keys
         y += 10;
         var keyX = Key( x, y, padHints ? settings.PanelChordName : settings.panelKey.ToString() );
-        keyX = Hint( keyX, y, mode == Mode.Clear ? "solid" : "hide" );
+        keyX = Hint( keyX, y, "hide" );
         keyX = Key( keyX + 12, y, padHints ? settings.DetailsChordName : settings.detailsKey.ToString() );
         Hint( keyX, y, details ? "hide parts" : "show parts" );
         Text( new Rect( x, y + 2, w, 18 ), "ms per frame, averaged", settings.muted, 11, FontStyle.Italic, TextAnchor.UpperRight );
@@ -215,10 +219,10 @@ internal sealed class HealthMetricsPanelView
         label.fontSize = FontSize( size );
         label.fontStyle = style;
         label.alignment = anchor;
-        if( mode == Mode.Clear )
+        if( outline.a > .01f )
         {
-            // a dark outline: readable over the track once the panel lets it through
-            label.normal.textColor = SHADOW;
+            // a dark outline: readable over the game once the panel lets it through
+            label.normal.textColor = outline;
             for( int dx = -1; dx <= 1; dx++ )
                 for( int dy = -1; dy <= 1; dy++ )
                     if( dx != 0 || dy != 0 ) GUI.Label( Scaled( new Rect( at.x + dx, at.y + dy, at.width, at.height ) ), text, label );
@@ -227,10 +231,10 @@ internal sealed class HealthMetricsPanelView
         GUI.Label( Scaled( at ), text, label );
     }
 
-    // see-through, the rows, bars and graph fade with the panel (kept: the panel and its stripe, already set)
+    // the rows, bars and graph fade with the panel (kept: the panel and its stripe, already set)
     void Fill( Rect at, Color color, float radius = 0, bool kept = false )
     {
-        if( mode == Mode.Clear && !kept ) color.a *= CLEAR_FILL_SCALE;
+        if( !kept ) color.a *= fillScale;
         GUI.DrawTexture( Scaled( at ), Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, color, 0, radius * scale );
     }
 

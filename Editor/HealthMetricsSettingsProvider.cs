@@ -6,7 +6,6 @@ using UnityEditor.Build;
 using UnityEditor.Build.Profile;
 using UnityEditor.Compilation;
 using UnityEngine;
-using Mode = HealthMetricsPanelView.Mode;
 
 /// <summary>
 /// Project Settings → K10 → 📊 Health Metrics: the colors, budgets, keys and pad chords of this project's panel, with a preview of
@@ -156,8 +155,8 @@ static class HealthMetricsSettingsProvider
         EditorGUI.BeginChangeCheck();
 
         Header( "🎨 Appearance" );
-        s.background = Color( "Background", s.background );
-        s.seeThroughOpacity = EditorGUILayout.Slider( "See-through opacity", s.seeThroughOpacity, 0, 1 );
+        s.background = EditorGUILayout.ColorField( new GUIContent( "Background" ), s.background, true, false, false );
+        s.opacity = EditorGUILayout.Slider( new GUIContent( "Opacity", "How much the panel hides the game behind it: low to keep the game in view, 1 for solid" ), s.opacity, 0, 1 );
         s.scale = EditorGUILayout.Slider( new GUIContent( "Scale", "On top of the scaling with the screen's height" ), s.scale, .5f, 2 );
         s.title = Color( "Title", s.title );
         s.accent = Color( "Accent stripe", s.accent );
@@ -302,7 +301,7 @@ static class HealthMetricsSettingsProvider
 
     static Color Color( string label, Color value ) => EditorGUILayout.ColorField( label, value );
 
-    // the see-through panel over a TV test card, shrunk to the width it is given
+    // the panel, at the project's opacity, over a TV test card, shrunk to the width it is given
     static void Preview( HealthMetricsSettings settings, float previewWidth )
     {
         Header( "👁️ Preview (made-up numbers)" );
@@ -317,7 +316,7 @@ static class HealthMetricsSettingsProvider
         TestCard( new Rect( 0, 0, at.width, at.height ) );
         var culture = CultureInfo.CurrentCulture;
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-        try { view.Draw( mock, settings, Mode.Clear, true, scale ); }
+        try { view.Draw( mock, settings, true, scale ); }
         finally
         {
             CultureInfo.CurrentCulture = culture;

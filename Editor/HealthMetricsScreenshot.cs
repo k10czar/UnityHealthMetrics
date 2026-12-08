@@ -43,7 +43,7 @@ public sealed class HealthMetricsScreenshot : EditorWindow
         var culture = CultureInfo.CurrentCulture;
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         // the default settings: the README does not show this project's
-        try { view.Draw( data, new HealthMetricsSettings(), HealthMetricsPanelView.Mode.Solid, true, 1 ); }
+        try { view.Draw( data, new HealthMetricsSettings { opacity = .92f }, true, 1 ); }
         finally { CultureInfo.CurrentCulture = culture; }
     }
 

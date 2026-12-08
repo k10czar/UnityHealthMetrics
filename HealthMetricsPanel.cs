@@ -5,12 +5,13 @@ using UnityEngine.Profiling;
 #if HEALTH_METRICS_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
 #endif
-using Mode = HealthMetricsPanelView.Mode;
 
 /// <summary>
-/// Health metrics' on-screen panel (HealthMetrics installs it). The panel key (F3) cycles hidden, see-through (to keep playing with the
-/// game visible behind it) and solid; the details key (F4) adds the probes' parts. Each also has a pad chord (L3 + R3,
-/// and View, read only while the panel shows, by default); the hints name the keys or the chords, whichever was used last. Read from the input the project uses (HealthMetricsSettings). The probes show heaviest first.
+/// Health metrics' on-screen panel (HealthMetrics installs it). The panel key (F3) shows and hides it, as see-through as
+/// the project's settings make it (one opacity for the game: a racer keeps the track visible, a first-person game may
+/// want it solid); the details key (F4) adds the probes' parts. Each also has a pad chord (L3 + R3, and View, read only
+/// while the panel shows, by default); the hints name the keys or the chords, whichever was used last. Read from the
+/// input the project uses (HealthMetricsSettings). The probes show heaviest first.
 /// It samples every frame for the report even while hidden. HealthMetricsPanelView draws it.
 /// </summary>
 public class HealthMetricsPanel : MonoBehaviour
@@ -18,9 +19,8 @@ public class HealthMetricsPanel : MonoBehaviour
     const int MAX_ROWS = 16;
     const int IDLE_FRAMES = 120;
 
-    Mode mode;
+    bool visible;
     bool details;
-    bool visible => mode != Mode.Hidden;
     readonly HealthMetricsPanelView view = new();
     readonly HealthMetricsSnapshot data = new();
     readonly List<HealthMetrics.Probe> rows = new();
@@ -33,7 +33,7 @@ public class HealthMetricsPanel : MonoBehaviour
     void Update()
     {
         var settings = HealthMetricsSettings.Current;
-        if( Pressed( settings, settings.panelKey ) || Chord( settings, settings.panelPad, settings.panelJoystick ) ) mode = (Mode)( ( (int)mode + 1 ) % 3 );
+        if( Pressed( settings, settings.panelKey ) || Chord( settings, settings.panelPad, settings.panelJoystick ) ) visible = !visible;
         if( !visible ) return;
         // the parts only while the panel shows: their chord can then be one button that the game also uses
         if( Pressed( settings, settings.detailsKey ) || Chord( settings, settings.detailsPad, settings.detailsJoystick ) ) details = !details;
@@ -77,7 +77,7 @@ public class HealthMetricsPanel : MonoBehaviour
                 ms = probe.SmoothMs, peak = probe.PeakMs, calls = probe.LastCalls } );
         var settings = HealthMetricsSettings.Current;
         view.padHints = usingPad;
-        view.Draw( data, settings, mode, details, Mathf.Clamp( Screen.height / 1080f, .7f, 2f ) * settings.scale );
+        view.Draw( data, settings, details, Mathf.Clamp( Screen.height / 1080f, .7f, 2f ) * settings.scale );
     }
 
     // from the input the project reads (HealthMetricsSettings.ReadsInputSystem)

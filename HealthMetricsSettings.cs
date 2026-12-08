@@ -15,8 +15,9 @@ internal sealed class HealthMetricsSettings
     public const string BUILD_FILE = "health_metrics.json";
 
     // appearance
-    public Color background = new( 10 / 255f, 12 / 255f, 18 / 255f, .92f );
-    public float seeThroughOpacity = .35f;
+    // the panel's color; how much of the game shows through it is the opacity, set once for the game (its alpha is unused)
+    public Color background = new( 10 / 255f, 12 / 255f, 18 / 255f );
+    public float opacity = .35f;
     public float scale = 1;
     public Color title = new( 240 / 255f, 196 / 255f, 60 / 255f );
     public Color accent = new( 225 / 255f, 30 / 255f, 40 / 255f );
