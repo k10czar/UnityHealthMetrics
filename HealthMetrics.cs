@@ -63,28 +63,62 @@ public static class HealthMetrics
 #endif
     }
 
+    /// <summary>
+    /// The average per frame and the peak of the last seconds, both over the same stretch (the current half of the window
+    /// and the one before it), so the average can never read above the peak, and a slow first sample leaves after a few
+    /// seconds. What runs every third frame weighs a third on the average, its full cost on the peak.
+    /// </summary>
+    internal struct RecentStat
+    {
+        // the two halves together cover 1.5 to 3 seconds
+        const float HALF_WINDOW = 1.5f;
+
+        double sum, peak, lastSum, lastPeak;
+        int samples, lastSamples;
+        float halfEnd;
+
+        internal double AverageMs => samples + lastSamples > 0 ? ( sum + lastSum ) / ( samples + lastSamples ) : 0;
+        internal double PeakMs => System.Math.Max( peak, lastPeak );
+
+        // frames: how many frames went by until the next sample (this one included)
+        internal void Add( double ms, float now, int frames = 1 )
+        {
+            if( now >= halfEnd )
+            {
+                // after a pause longer than the window, what came before it is old news
+                var stale = now >= halfEnd + HALF_WINDOW;
+                lastSum = stale ? 0 : sum;
+                lastPeak = stale ? 0 : peak;
+                lastSamples = stale ? 0 : samples;
+                sum = peak = 0;
+                samples = 0;
+                halfEnd = now + HALF_WINDOW;
+                if( stale ) frames = 1;
+            }
+            sum += ms;
+            samples += frames;
+            if( ms > peak ) peak = ms;
+        }
+    }
+
     public sealed class Probe
     {
         public readonly string Name;
         /// <summary>The probe this one measures a part of (shown under it with the panel's details on).</summary>
         public readonly Probe Parent;
 
-        const double SMOOTHING = .05;
-        const float PEAK_WINDOW = 3;
-
         long started;
         int frame = -1;
         double frameMs, totalMs, worstFrameMs;
         int calls, frames, frameCalls;
 
-        // what the panel shows: the last frame it ran in, an average over about a second, the peak of the last seconds
+        // what the panel shows: the last frame it ran in, the average per frame and the peak of the last seconds it ran
         internal double LastMs { get; private set; }
-        internal double SmoothMs { get; private set; }
-        internal double PeakMs { get; private set; }
+        internal double AverageMs => recent.AverageMs;
+        internal double PeakMs => recent.PeakMs;
         internal int LastCalls { get; private set; }
         internal int Frame => frame;
-        double windowPeak;
-        float windowEnd;
+        RecentStat recent;
 
         public Probe( string name, Probe parent = null )
         {
@@ -103,28 +137,22 @@ public static class HealthMetrics
         {
             var ms = ( Stopwatch.GetTimestamp() - started ) * 1000.0 / Stopwatch.Frequency;
             var now = Time.frameCount;
-            if( now != frame ) { CloseFrame(); frame = now; }
+            if( now != frame ) { CloseFrame( now - frame ); frame = now; }
             frameMs += ms;
             totalMs += ms;
             calls++;
             frameCalls++;
         }
 
-        void CloseFrame()
+        // framesSince: frames from the one it last ran in to the one it runs in now
+        void CloseFrame( int framesSince )
         {
             if( frame < 0 ) return;
             frames++;
             if( frameMs > worstFrameMs ) worstFrameMs = frameMs;
             LastMs = frameMs;
             LastCalls = frameCalls;
-            SmoothMs = SmoothMs <= 0 ? frameMs : SmoothMs + ( frameMs - SmoothMs ) * SMOOTHING;
-            if( frameMs > windowPeak ) windowPeak = frameMs;
-            var now = Time.realtimeSinceStartup;
-            if( now >= windowEnd || windowPeak > PeakMs )
-            {
-                PeakMs = windowPeak;
-                if( now >= windowEnd ) { windowPeak = 0; windowEnd = now + PEAK_WINDOW; }
-            }
+            recent.Add( frameMs, Time.realtimeSinceStartup, framesSince );
             frameMs = 0;
             frameCalls = 0;
         }
@@ -132,16 +160,16 @@ public static class HealthMetrics
         internal void Reset()
         {
             frame = -1;
-            frameMs = totalMs = worstFrameMs = windowPeak = 0;
+            frameMs = totalMs = worstFrameMs = 0;
             calls = frames = frameCalls = 0;
-            LastMs = SmoothMs = PeakMs = 0;
+            LastMs = 0;
             LastCalls = 0;
-            windowEnd = 0;
+            recent = default;
         }
 
         internal void Append( StringBuilder sb, int sessionFrames )
         {
-            CloseFrame();
+            CloseFrame( 1 );
             frame = -1;
             if( calls == 0 ) return;
             var perFrame = totalMs / Mathf.Max( 1, sessionFrames );
@@ -219,18 +247,15 @@ public static class HealthMetrics
     static extern bool QueryPerformanceCounter( out long value );
 #endif
 
-    /// <summary>One measure of the frame timing (ms): smoothed like a probe, a peak of the last seconds, and the session's average and worst.</summary>
+    /// <summary>One measure of the frame timing (ms): the average and the peak of the last seconds, like a probe, and the session's average and worst.</summary>
     internal sealed class TimeStat
     {
-        const double SMOOTHING = .05;
-        const float PEAK_WINDOW = 3;
-
-        double windowPeak, total;
-        float windowEnd;
+        RecentStat recent;
+        double total;
         int samples;
 
-        internal double SmoothMs { get; private set; }
-        internal double PeakMs { get; private set; }
+        internal double RecentMs => recent.AverageMs;
+        internal double PeakMs => recent.PeakMs;
         internal double WorstMs { get; private set; }
         internal double AverageMs => samples > 0 ? total / samples : 0;
         internal bool Seen => samples > 0;
@@ -242,22 +267,15 @@ public static class HealthMetrics
             samples++;
             total += ms;
             if( ms > WorstMs ) WorstMs = ms;
-            SmoothMs = SmoothMs <= 0 ? ms : SmoothMs + ( ms - SmoothMs ) * SMOOTHING;
-            if( ms > windowPeak ) windowPeak = ms;
-            var now = Time.realtimeSinceStartup;
-            if( now >= windowEnd || windowPeak > PeakMs )
-            {
-                PeakMs = windowPeak;
-                if( now >= windowEnd ) { windowPeak = 0; windowEnd = now + PEAK_WINDOW; }
-            }
+            recent.Add( ms, Time.realtimeSinceStartup );
         }
 
         internal void Reset()
         {
-            windowPeak = total = 0;
-            windowEnd = 0;
+            recent = default;
+            total = 0;
             samples = 0;
-            SmoothMs = PeakMs = WorstMs = 0;
+            WorstMs = 0;
         }
     }
 

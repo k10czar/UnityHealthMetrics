@@ -142,7 +142,7 @@ internal sealed class HealthMetricsPanelView
         Text( new Rect( x + w - 60, y, 60, 16 ), "CALLS", settings.muted, 10, FontStyle.Bold, TextAnchor.UpperRight );
         y += 20;
         var heaviest = 0.0;
-        foreach( var probe in rows ) if( !probe.part && probe.ms > heaviest ) heaviest = probe.ms;
+        foreach( var probe in rows ) if( !probe.part && !probe.idle && probe.ms > heaviest ) heaviest = probe.ms;
         for( int i = 0; i < rows.Count; i++ )
         {
             var probe = rows[i];
@@ -151,7 +151,7 @@ internal sealed class HealthMetricsPanelView
             var indent = probe.part ? 16 : 0;
             var nameWidth = w - 210 - indent;
             // the bar under the name: its share of the heaviest probe, colored by the system budgets
-            var share = heaviest > 0 ? (float)( probe.ms / heaviest ) : 0;
+            var share = heaviest > 0 ? Mathf.Min( 1, (float)( probe.ms / heaviest ) ) : 0;
             var barColor = Load( probe.ms );
             barColor.a = probe.idle ? .15f : .35f;
             Fill( new Rect( row.x + 6 + indent, row.y + 3, Mathf.Max( 2, ( nameWidth - 12 ) * share ), row.height - 6 ), barColor, 2 );

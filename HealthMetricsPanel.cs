@@ -11,7 +11,8 @@ using UnityEngine.InputSystem;
 /// the project's settings make it (one opacity for the game: a racer keeps the track visible, a first-person game may
 /// want it solid); the details key (F4) adds the probes' parts while it shows. The pad's chord (L3 + R3) has no
 /// parts chord by default, so it cycles hidden → panel → panel with its parts → hidden; each input can have either; the hints name the keys or the chords, whichever was used last. Read from the
-/// input the project uses (HealthMetricsSettings). The probes show heaviest first.
+/// input the project uses (HealthMetricsSettings). The probes show heaviest first,
+/// the ones that stopped running dimmed at the end.
 /// It samples every frame for the report even while hidden. HealthMetricsPanelView draws it.
 /// </summary>
 public class HealthMetricsPanel : MonoBehaviour
@@ -68,16 +69,16 @@ public class HealthMetricsPanel : MonoBehaviour
         data.history = HealthMetrics.FrameHistory;
         data.cursor = HealthMetrics.FrameCursor;
         data.timingAvailable = HealthMetrics.FrameTimingAvailable;
-        data.cpuMain = HealthMetrics.CpuMain.SmoothMs; data.cpuMainPeak = HealthMetrics.CpuMain.PeakMs;
-        data.cpuRender = HealthMetrics.CpuRender.SmoothMs; data.cpuRenderPeak = HealthMetrics.CpuRender.PeakMs;
-        data.gpu = HealthMetrics.Gpu.SmoothMs; data.gpuPeak = HealthMetrics.Gpu.PeakMs;
+        data.cpuMain = HealthMetrics.CpuMain.RecentMs; data.cpuMainPeak = HealthMetrics.CpuMain.PeakMs;
+        data.cpuRender = HealthMetrics.CpuRender.RecentMs; data.cpuRenderPeak = HealthMetrics.CpuRender.PeakMs;
+        data.gpu = HealthMetrics.Gpu.RecentMs; data.gpuPeak = HealthMetrics.Gpu.PeakMs;
 
         GatherRows();
         var frame = Time.frameCount;
         data.rows.Clear();
         foreach( var probe in rows )
-            data.rows.Add( new HealthMetricsSnapshot.Row { name = probe.Name, part = probe.Parent != null, idle = frame - probe.Frame > IDLE_FRAMES,
-                ms = probe.SmoothMs, peak = probe.PeakMs, calls = probe.LastCalls } );
+            data.rows.Add( new HealthMetricsSnapshot.Row { name = probe.Name, part = probe.Parent != null, idle = Idle( probe ),
+                ms = probe.AverageMs, peak = probe.PeakMs, calls = probe.LastCalls } );
         var settings = HealthMetricsSettings.Current;
         view.padHints = usingPad;
         view.Draw( data, settings, details, Mathf.Clamp( Screen.height / 1080f, .7f, 2f ) * settings.scale );
@@ -196,6 +197,16 @@ public class HealthMetricsPanel : MonoBehaviour
     };
 #endif
 
+    // not run for a while: its numbers are from when it last did
+    static bool Idle( HealthMetrics.Probe probe ) => Time.frameCount - probe.Frame > IDLE_FRAMES;
+
+    // the ones running now first, then the ones that stopped, so an old cost never tops the list
+    static int Heaviest( HealthMetrics.Probe a, HealthMetrics.Probe b )
+    {
+        var idle = Idle( a ).CompareTo( Idle( b ) );
+        return idle != 0 ? idle : b.AverageMs.CompareTo( a.AverageMs );
+    }
+
     void GatherRows()
     {
         rows.Clear();
@@ -204,7 +215,7 @@ public class HealthMetricsPanel : MonoBehaviour
         {
             foreach( var probe in probes )
                 if( probe.Parent == null && probe.Frame >= 0 ) rows.Add( probe );
-            rows.Sort( ( a, b ) => b.SmoothMs.CompareTo( a.SmoothMs ) );
+            rows.Sort( Heaviest );
             if( rows.Count > MAX_ROWS ) rows.RemoveRange( MAX_ROWS, rows.Count - MAX_ROWS );
             if( !details ) return;
             // each part right under its probe, heaviest first
@@ -214,7 +225,7 @@ public class HealthMetricsPanel : MonoBehaviour
                 var at = i + 1;
                 var parts = new List<HealthMetrics.Probe>();
                 foreach( var probe in probes ) if( probe.Parent == parent && probe.Frame >= 0 ) parts.Add( probe );
-                parts.Sort( ( a, b ) => b.SmoothMs.CompareTo( a.SmoothMs ) );
+                parts.Sort( Heaviest );
                 rows.InsertRange( at, parts );
             }
         }
