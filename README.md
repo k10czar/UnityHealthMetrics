@@ -12,6 +12,7 @@ How your game runs on a player's machine: an in-game panel and a text report, in
 - **Probes.** One per system, around its per-frame work. Every instance adds into the same probe, and a probe can be a part of another.
 - **Events.** One-off timings such as loads and saves.
 - **Report.** When the game closes, `health-metrics_<date>.txt` is written beside `Player.log`: the build, the machine, frame times, the hitches with their scene, GC and GPU time, the session's average and worst CPU and GPU time, every probe and every event. Ask a tester for that file.
+- **Stutter log.** A frame much longer than the ones around it (1.5 times the usual and 4 ms over it, by default) is a stutter, even far below the hitch limit. Each one is a row of `stutters_<date>.csv`, beside the report and written while playing: the frame's CPU main, render thread and GPU times next to the usual ones, the time spent in each phase of Unity's loop, the probes and counters of that frame and the two before it, garbage collections, draw calls and console logs. The report sums them up: whose time it was, whether they come at a steady rhythm, and which systems ran in the stutters more often than in the other frames.
 - **Costs nothing when off.** Without the `HEALTH_METRICS` define the calls are removed by the compiler, arguments included.
 
 <br clear="right">
@@ -58,6 +59,9 @@ HealthMetrics.Event( "Level.Load" );
 HealthMetrics.EventEnd( "Level.Load" );
 
 HealthMetrics.Record( "Save.Upload", milliseconds );            // something else timed it
+static readonly HealthMetrics.Counter SENT = new( "Net.Sent" );
+SENT.Add();                                                     // counted per frame, for the stutter log
+HealthMetrics.SetContext( () => hosting ? "host" : "solo" );    // what the game was doing, groups the stutters
 HealthMetrics.SetLabel( () => "1.4.2 internal" );               // what names the build
 ```
 
@@ -68,7 +72,7 @@ HealthMetrics.SetLabel( () => "1.4.2 internal" );               // what names th
 | Group | What you can change | Default |
 |---|---|---|
 | Appearance | Background, opacity (how much the panel hides the game), scale, title, accent, text and muted colors, good / warning / bad colors | the picture above |
-| Budgets | Target and minimum FPS, what counts as a hitch, per-system warning and bad costs | 60 and 30 FPS, 50 ms, 0.5 and 2 ms |
+| Budgets | Target and minimum FPS, what counts as a hitch, what counts as a stutter, per-system warning and bad costs | 60 and 30 FPS, 50 ms, 1.5 times and 4 ms, 0.5 and 2 ms |
 | Keys | The panel's key, and a parts key if you add one (without it, the panel's key cycles) | `F3`, `F4` |
 | Pad | The panel's chord, and a parts chord if you add one (without it, the panel's chord cycles), up to three buttons each, for the Input System and for the old input manager (joystick button numbers, which change with the platform). Both are shown; the one the project does not read is grayed out, and with both inputs on, **Read from** picks one | `L3` + `R3`, cycling |
 

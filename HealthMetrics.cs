@@ -16,10 +16,12 @@ using UnityEngine.SceneManagement;
 /// - A Probe per system, a static readonly field of the class it measures: Begin() / End() around a per-frame method.
 ///   Every instance adds into the same probe (six cars into "Car.FixedUpdate"). A probe can name a parent it is a part of.
 /// - Record( key, ms ): an event that something else timed.
+/// - A Counter for what is counted rather than timed (messages sent, objects drawn), and SetContext for what the game was
+///   doing: both go with every stutter (HealthMetricsStutters), as do the probes.
 /// - SetLabel: what names the build in the panel and the report. By default the version, with the build code when
 ///   Unity Shipyard stamped one (StreamingAssets/build_info.txt).
 /// F3 shows the panel (HealthMetricsPanel). Colors, frame budgets and keys: Project Settings → K10 → Health Metrics. At quit, the report (build, machine, frame times, hitches, probes, events)
-/// goes to health-metrics_*.txt beside Player.log.
+/// goes to health-metrics_*.txt beside Player.log, and every stutter to stutters_*.csv.
 /// </summary>
 public static class HealthMetrics
 {
@@ -61,6 +63,38 @@ public static class HealthMetrics
 #if HEALTH_METRICS
         labelSource = label;
 #endif
+    }
+
+    /// <summary>
+    /// What the game is doing, in a few words (hosting, the race's phase), written with every stutter and used to group
+    /// them in the report. Asked twice a second: return one of a few fixed texts, not a changing number.
+    /// </summary>
+    [Conditional( DEFINE )]
+    public static void SetContext( System.Func<string> context )
+    {
+#if HEALTH_METRICS
+        HealthMetricsStutters.ContextSource = context;
+#endif
+    }
+
+    /// <summary>Something counted per frame, a static readonly field like a probe. Main thread only.</summary>
+    public sealed class Counter
+    {
+        public readonly string Name;
+        internal double InFrame { get; private set; }
+
+        public Counter( string name )
+        {
+            Name = name;
+#if HEALTH_METRICS
+            Counters.Add( this );
+#endif
+        }
+
+        [Conditional( DEFINE )]
+        public void Add( double amount = 1 ) => InFrame += amount;
+
+        internal void Clear() => InFrame = 0;
     }
 
     /// <summary>
@@ -106,6 +140,8 @@ public static class HealthMetrics
         public readonly string Name;
         /// <summary>The probe this one measures a part of (shown under it with the panel's details on).</summary>
         public readonly Probe Parent;
+        /// <summary>Its place among the probes, in the order they were made.</summary>
+        internal readonly int Index;
 
         long started;
         int frame = -1;
@@ -125,7 +161,11 @@ public static class HealthMetrics
             Name = name;
             Parent = parent;
 #if HEALTH_METRICS
-            lock( probes ) probes.Add( this );
+            lock( probes )
+            {
+                Index = probes.Count;
+                probes.Add( this );
+            }
 #endif
         }
 
@@ -217,6 +257,7 @@ public static class HealthMetrics
 
     static readonly List<Probe> probes = new();
     internal static List<Probe> Probes => probes;
+    internal static readonly List<Counter> Counters = new();
     static readonly Dictionary<string, long> running = new();
     static readonly Dictionary<string, (double total, int calls, double worst)> events = new();
 
@@ -349,6 +390,7 @@ public static class HealthMetrics
         frameTick = previousTick = 0;
         sessionFrames = overTarget = overMinimum = sessionHitches = 0;
         HealthMetricsSettings.Reload();
+        HealthMetricsStutters.Reset();
         sessionMs = worstMs = 0;
         CpuMain.Reset();
         CpuRender.Reset();
@@ -375,9 +417,11 @@ public static class HealthMetrics
             systems.RemoveAll( system => system.type == typeof( HealthMetrics ) );
             systems.Insert( 0, new UnityEngine.LowLevel.PlayerLoopSystem { type = typeof( HealthMetrics ), updateDelegate = SampleFrame } );
             phase.subSystemList = systems.ToArray();
-            UnityEngine.LowLevel.PlayerLoop.SetPlayerLoop( loop );
             break;
         }
+        HealthMetricsStutters.AddClocks( ref loop );
+        UnityEngine.LowLevel.PlayerLoop.SetPlayerLoop( loop );
+        HealthMetricsStutters.Install( LogFolder );
         frameTiming = FrameTimingManager.IsFeatureEnabled();
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
         // matching a timing to a slow frame needs the Windows performance counter
@@ -395,6 +439,7 @@ public static class HealthMetrics
     {
         int now = Time.frameCount;
         if( now == sampledFrame ) return;
+        HealthMetricsStutters.EnterEarlyUpdate();
         long tick = 0;
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
         if( gpuTiming ) QueryPerformanceCounter( out tick );
@@ -403,6 +448,7 @@ public static class HealthMetrics
         long heap = UnityEngine.Profiling.Profiler.GetMonoUsedSizeLong();
         int gc = System.GC.CollectionCount( 0 );
         if( sampledFrame == now - 1 && now >= 3 ) RecordFrame( bytes, heap - heapUsed, gc - collections );
+        HealthMetricsStutters.ClearPhases();
         fixedSteps = 0;
         sampledFrame = now;
         previousTick = frameTick;
@@ -432,6 +478,7 @@ public static class HealthMetrics
             if( gpu <= 0 ) gpu = timing.gpuFrameTime;
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
             if( !gpuTiming ) continue;
+            HealthMetricsStutters.Match( timing );
             long start = (long)timing.frameStartTimestamp;
             foreach( var frame in awaitingGpu )
             {
@@ -459,6 +506,7 @@ public static class HealthMetrics
         if( ms > settings.TargetMs ) overTarget++;
         if( ms > settings.MinimumMs ) overMinimum++;
         if( ms > settings.hitchMs ) sessionHitches++;
+        HealthMetricsStutters.Record( sampledFrame, sceneName, Time.realtimeSinceStartup - startTime, ms, fixedSteps, collections, heapDelta, previousTick, frameTick );
         bool keepHitch = ms > settings.hitchMs && hitches.Count < MAX_HITCHES;
         if( !slowByScene.TryGetValue( sceneName, out var slow ) )
             slowByScene.Add( sceneName, slow = new List<SlowFrame>( SLOW_PER_SCENE ) );
@@ -479,6 +527,15 @@ public static class HealthMetrics
             int index = 0;
             while( index < slow.Count && slow[index].ms >= ms ) index++;
             slow.Insert( index, frame );
+        }
+    }
+
+    static string LogFolder
+    {
+        get
+        {
+            var folder = Path.GetDirectoryName( Application.consoleLogPath );
+            return string.IsNullOrEmpty( folder ) ? Application.persistentDataPath : folder;
         }
     }
 
@@ -512,6 +569,7 @@ public static class HealthMetrics
             foreach( var sceneFrames in slowByScene.Values )
                 foreach( var frame in sceneFrames ) frame.Append( sb );
             sb.AppendLine();
+            HealthMetricsStutters.Append( sb );
             sb.AppendLine( "== Probes (ms)" );
             sb.AppendLine( " perFrame perActive  worstFrm       total      calls   frames  probe" );
             lock( probes )
@@ -530,9 +588,7 @@ public static class HealthMetrics
                     sb.AppendLine( $"{stats.total,9:F1} {stats.calls,8} {stats.total / stats.calls,8:F1} {stats.worst,8:F1}  {key}" );
             }
 
-            var folder = Path.GetDirectoryName( Application.consoleLogPath );
-            if( string.IsNullOrEmpty( folder ) ) folder = Application.persistentDataPath;
-            var path = Path.Combine( folder, $"health-metrics_{System.DateTime.Now:yyMMdd-HHmmss}.txt" );
+            var path = Path.Combine( LogFolder, $"health-metrics_{System.DateTime.Now:yyMMdd-HHmmss}.txt" );
             File.WriteAllText( path, sb.ToString() );
             UnityEngine.Debug.Log( $"📊 <color={NAMES}>Health metrics</color> report written: <color={NAMES}>{path}</color>" );
         }

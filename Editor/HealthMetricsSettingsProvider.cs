@@ -169,6 +169,8 @@ static class HealthMetricsSettingsProvider
         s.targetFps = Mathf.Max( 1, EditorGUILayout.DelayedIntField( new GUIContent( "Target FPS", "Frames inside it show as good" ), s.targetFps ) );
         s.minimumFps = Mathf.Clamp( EditorGUILayout.DelayedIntField( new GUIContent( "Minimum FPS", "Frames below it show as bad" ), s.minimumFps ), 1, s.targetFps );
         s.hitchMs = Mathf.Max( 1, EditorGUILayout.DelayedFloatField( new GUIContent( "Hitch (ms)", "A longer frame counts as a hitch" ), s.hitchMs ) );
+        s.stutterRatio = Mathf.Max( 1.1f, EditorGUILayout.DelayedFloatField( new GUIContent( "Stutter (× usual)", "A frame this many times the usual one is a stutter, logged to stutters_*.csv" ), s.stutterRatio ) );
+        s.stutterMinMs = Mathf.Max( 0, EditorGUILayout.DelayedFloatField( new GUIContent( "Stutter at least (ms)", "And at least this much over the usual frame" ), s.stutterMinMs ) );
         s.systemWarningMs = Mathf.Max( 0, EditorGUILayout.DelayedFloatField( new GUIContent( "System warning (ms)", "One system's cost per frame" ), s.systemWarningMs ) );
         s.systemBadMs = Mathf.Max( s.systemWarningMs, EditorGUILayout.DelayedFloatField( new GUIContent( "System bad (ms)", "One system's cost per frame" ), s.systemBadMs ) );
 

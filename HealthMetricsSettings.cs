@@ -31,6 +31,9 @@ internal sealed class HealthMetricsSettings
     public int targetFps = 60;
     public int minimumFps = 30;
     public float hitchMs = 50;
+    // a stutter: a frame this many times the usual one, and at least this much over it
+    public float stutterRatio = 1.5f;
+    public float stutterMinMs = 4;
     public float systemWarningMs = .5f;
     public float systemBadMs = 2;
 
