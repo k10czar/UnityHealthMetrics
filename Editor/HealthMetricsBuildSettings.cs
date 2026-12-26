@@ -26,17 +26,24 @@ public sealed class HealthMetricsBuildSettings : BuildPlayerProcessor, IPostproc
 
     static void Restore()
     {
-        if( BuildPipeline.isBuildingPlayer || !File.Exists( RESTORE ) ) return;
+        if( BuildPipeline.isBuildingPlayer ) return;
+        PutBack();
+    }
+
+    // the build's own steps call this one: Unity still reports a build in progress while they run
+    static void PutBack()
+    {
+        if( !File.Exists( RESTORE ) ) return;
         PlayerSettings.enableFrameTimingStats = File.ReadAllText( RESTORE ).Trim() == "1";
         File.Delete( RESTORE );
     }
 
-    public void OnPostprocessBuild( BuildReport report ) => Restore();
+    public void OnPostprocessBuild( BuildReport report ) => PutBack();
 
     public override void PrepareForBuild( BuildPlayerContext context )
     {
         // a failed earlier build may have left the setting on
-        Restore();
+        PutBack();
         // this assembly compiles with the active profile's defines; a script's build may add its own
 #if !HEALTH_METRICS
         if( context.BuildPlayerOptions.extraScriptingDefines?.Contains( HealthMetrics.DEFINE ) != true ) return;
@@ -45,6 +52,8 @@ public sealed class HealthMetricsBuildSettings : BuildPlayerProcessor, IPostproc
         {
             File.WriteAllText( RESTORE, "0" );
             PlayerSettings.enableFrameTimingStats = true;
+            // a build that fails skips its last step: this runs once the editor is free again
+            EditorApplication.delayCall += Restore;
         }
         if( File.Exists( HealthMetricsSettings.EDITOR_PATH ) )
             context.AddAdditionalPathToStreamingAssets( Path.GetFullPath( HealthMetricsSettings.EDITOR_PATH ), HealthMetricsSettings.BUILD_FILE );

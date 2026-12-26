@@ -177,6 +177,16 @@ internal sealed class HealthMetricsPanelView
         Text( new Rect( x, y + 2, w, 18 ), "ms per frame, averaged", settings.muted, 11, FontStyle.Italic, TextAnchor.UpperRight );
     }
 
+    /// <summary>Draws every plain character in the probes' two styles, so names and numbers that show later are ready.</summary>
+    internal void WarmText()
+    {
+        var all = new char['~' - ' ' + 1];
+        for( int i = 0; i < all.Length; i++ ) all[i] = (char)( ' ' + i );
+        var text = new string( all );
+        Text( new Rect( 0, 0, 1000, ROW_HEIGHT ), text, settings.text, 12, FontStyle.Normal );
+        Text( new Rect( 0, 0, 1000, ROW_HEIGHT ), text, settings.text, 12, FontStyle.Bold );
+    }
+
     void Stat( Rect at, string title, string value, string note, Color color )
     {
         Text( new Rect( at.x, at.y, at.width, 14 ), title, settings.muted, 10, FontStyle.Bold );

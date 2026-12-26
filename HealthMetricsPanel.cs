@@ -22,6 +22,7 @@ public class HealthMetricsPanel : MonoBehaviour
 
     bool visible;
     bool details;
+    bool warmed;
     readonly HealthMetricsPanelView view = new();
     readonly HealthMetricsSnapshot data = new();
     readonly List<HealthMetrics.Probe> rows = new();
@@ -62,7 +63,25 @@ public class HealthMetricsPanel : MonoBehaviour
 
     void OnGUI()
     {
-        if( !visible || Event.current.type != EventType.Repaint ) return;
+        if( Event.current.type != EventType.Repaint ) return;
+        if( visible ) Draw();
+        else if( !warmed ) Warm();
+        warmed = true;
+    }
+
+    // the first drawing costs 0.15 to 0.4 s while Unity prepares what IMGUI draws with: drawn once, fully
+    // transparent, in the game's first frame, it is spent while the game starts instead of when the panel first opens
+    void Warm()
+    {
+        var color = GUI.color;
+        GUI.color = Color.clear;
+        Draw();
+        view.WarmText();
+        GUI.color = color;
+    }
+
+    void Draw()
+    {
         data.label = HealthMetrics.Label;
         data.hitches = HealthMetrics.Hitches;
         data.worstMs = HealthMetrics.WorstMs;
